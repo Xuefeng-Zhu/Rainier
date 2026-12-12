@@ -12,9 +12,10 @@ Sound Check uses the official Anthropic and Tavily Python SDKs. Claude runs a to
 - **Search** powers `search_local_news`, which defaults to a week of results from regional agencies and local outlets. The server caches the results of matching Search and Extract calls in memory for 60 seconds per worker.
 - **Monitor** compares fingerprints of extracted pages and sets of URLs for matching searches. The browser sends its previous snapshot from localStorage. A failed feed keeps its last successful fingerprint when rechecked. A new badge means the cited source changed since the prior check.
 - **List** comes from Claude's structured `submit_brief` tool. The app checks citations against the tool results and shows which incidents affect your trip. The footer shows which feeds were available.
+- **Plan B** searches the past month of local agency and news results for an alternate route on Watch or Disrupted trips. The card shows the route, steps, and checked source links when an option is available. Demo mode offers rule-based alternatives for common trips.
 - **Generative view** sends the checked brief and its citations to `POST /api/brief-ui`. Claude writes a card in OpenUI Lang, and the browser renders it as the server streams it. Demo mode streams a card from the same brief without a Claude key. The standard brief stays available if the generated card fails. [OpenUI renderer](https://www.openui.com/docs/openui-lang/renderer)
 
-**Demo mode** checks the official pages and runs one Tavily search. It builds a rule-based brief from alert headings and search results, recognizing common ferry route abbreviations. It always uses Watch because the rules can only estimate which advisories apply.
+**Demo mode** checks the official pages and runs one Tavily search. It builds a rule-based brief from alert headings and search results, recognizing common ferry route abbreviations. It uses Watch when a feed is unavailable or the rules detect an advisory.
 
 ## Run locally
 

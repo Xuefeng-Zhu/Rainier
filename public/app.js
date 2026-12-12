@@ -31,6 +31,7 @@ const traceTools = {
   check_official_sources: ["Checked official sources", "shield"],
   search_local_news: ["Searched local news", "search"],
   extract_page: ["Read a source page", "page"],
+  find_alternatives: ["Looked for alternate routes", "search"],
   submit_brief: ["Prepared trip brief", "check"],
 };
 const resolved = /\b(?:back (?:on schedule|in service|to normal)|resumed|reopened|(?:alert|delay|closure|issue) (?:has been )?(?:cleared|resolved))\b/i;
@@ -126,7 +127,11 @@ async function generateBrief() {
 
   try {
     const { renderBriefUI } = await import("/brief-ui.js");
-    const citations = new Map(result.brief.disruptions.map(({ source_url: url }) => [url, safeUrl(url)]));
+    const urls = [
+      ...result.brief.disruptions.map(({ source_url }) => source_url),
+      ...(result.brief.plan_b?.citations ?? []),
+    ];
+    const citations = new Map(urls.map((url) => [url, safeUrl(url)]));
     await renderBriefUI(generativeContent, result, citations, request.signal, fallback);
     if (generativeRequest === request) {
       generativeReady = true;
@@ -294,6 +299,25 @@ function renderTrace(steps, demoMode) {
   }));
 }
 
+function renderPlanB(plan) {
+  $("plan-b").hidden = !plan;
+  if (!plan) return;
+
+  $("plan-b-route").textContent = plan.route;
+  $("plan-b-why").textContent = plan.why;
+  $("plan-b-leave-by").hidden = !plan.leave_by;
+  $("plan-b-leave-by").textContent = plan.leave_by ? `Leave by ${plan.leave_by}` : "";
+  $("plan-b-steps").replaceChildren(...plan.steps.map((step) => element("li", "", step)));
+  const urls = plan.citations.map(safeUrl).filter(Boolean);
+  $("plan-b-sources").hidden = !urls.length;
+  $("plan-b-sources").replaceChildren(...urls.map((url, index) => {
+    const item = element("li");
+    const host = new URL(url).hostname.replace(/^www\./, "");
+    item.append(sourceLink(url, `Source ${index + 1} · ${host}`));
+    return item;
+  }));
+}
+
 function renderBrief(result, trip) {
   const { brief, checked_at: checkedAt, demo_mode: demoMode } = result;
   const [label, tone] = verdicts[brief.status === "ok" ? "clear" : brief.status];
@@ -317,6 +341,7 @@ function renderBrief(result, trip) {
 
   $("headline").textContent = brief.headline;
   $("advice").replaceChildren(...brief.advice.map((step) => element("li", "", step)));
+  renderPlanB(brief.plan_b);
   renderUpdates(result, trip, entries);
   renderTrace(result.trace || [], demoMode);
   renderSources(result.sources, result.changed);

@@ -143,6 +143,24 @@ a:hover { color: var(--accent); }
 }
 .journey-actions button:hover, .secondary:hover { border-color: var(--accent); }
 
+.plan-b { margin-top: 12px; }
+.plan-b > .mono { color: var(--accent); font-size: .76rem; }
+.plan-b h2 { color: var(--ink); font-size: clamp(1.2rem, 3.4vw, 1.55rem); }
+#plan-b-why { margin-top: 5px; color: var(--muted); font-size: .94rem; }
+#plan-b-leave-by { margin-top: 9px; white-space: normal; }
+#plan-b-steps { padding-left: 1.35em; list-style: decimal; }
+#plan-b-steps li::marker { color: var(--accent); }
+#plan-b-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+  color: var(--accent);
+  font-size: .82rem;
+}
+
 .brief-details { display: grid; gap: 8px; margin-top: 12px; }
 .brief-details .disclosure-panel { margin-top: 0; }
 .generative-view { border-radius: 11px; }

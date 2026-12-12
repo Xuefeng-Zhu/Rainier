@@ -50,6 +50,7 @@ LOCAL_DOMAINS = (
     "mynorthwest.com", "sdotblog.seattle.gov", "seattle.gov", "seattletimes.com",
     "soundtransit.org", "weather.gov", "wsdot.com", "wsdot.wa.gov",
 )
+ALTERNATIVE_DOMAINS = (*LOCAL_DOMAINS, "kitsaptransit.com")
 
 
 class RadarError(Exception):
@@ -71,11 +72,20 @@ class Disruption(BaseModel):
     source_id: str
 
 
+class PlanB(BaseModel):
+    route: str
+    why: str
+    leave_by: str | None
+    steps: list[str] = Field(min_length=1, max_length=4)
+    citations: list[str]
+
+
 class Brief(BaseModel):
     headline: str
     status: Literal["clear", "watch", "disrupted"]
     advice: list[str] = Field(min_length=1, max_length=3, description="One to three practical steps.")
     disruptions: list[Disruption] = Field(max_length=12)
+    plan_b: PlanB | None = None
 
 
 def demo_mode() -> bool:
@@ -130,10 +140,12 @@ def extract_results(client: TavilyClient, urls: list[str]) -> list[dict] | None:
     return rows or None
 
 
-def search_results(client: TavilyClient, query: str, time_range: str, domains: tuple[str, ...]) -> list[dict]:
+def search_results(
+    client: TavilyClient, query: str, time_range: str, domains: tuple[str, ...], timeout: float,
+) -> list[dict]:
     response = client.search(
         query=query, time_range=time_range, include_domains=list(domains),
-        search_depth="advanced", max_results=6, timeout=TAVILY_TIMEOUT,
+        search_depth="advanced", max_results=6, timeout=timeout,
     )
     return [
         {"url": row["url"], "title": row.get("title") or "",
@@ -171,6 +183,17 @@ Check live sources for the user's trip and departure, then use submit_brief to g
   Prefer official sources and put trip impacts first.
 - Use disrupted for a major trip disruption, watch for an advisory or relevant coverage gap,
   and clear when the available coverage shows no trip impacts.
+- If the provisional verdict is watch or disrupted, call find_alternatives once while the tool
+  is available. Include the original trip and the problem. Give one concrete local alternative
+  that serves the same origin and destination using a different route, service, or mode.
+  Put a later departure on the original service in advice, not plan_b. Give a reason, up to four steps,
+  and exact URLs from tool results that support the option. Check whether ferries carry cars
+  or only passengers when it matters. Consider Kingston–Edmonds for Bainbridge trips,
+  Kitsap Fast Ferries, the Tacoma Narrows Bridge, or Link light rail for SR 520 trips
+  when they fit. Quote departure or leave-by times only when sources confirm them for the
+  requested day and direction. Use null for leave_by and tell the rider to "check the schedule"
+  if timing is unknown.
+  Use null for plan_b on clear trips or when sources cannot support an alternative.
 - Give a one-sentence headline, one to three concrete steps, and at most twelve disruptions.
 - When submit_brief is the only available tool, provide the brief immediately using that tool.
 """
@@ -195,6 +218,10 @@ SEARCH_TOOL = tool("search_local_news", "Find recent Puget Sound reporting and a
 EXTRACT_TOOL = tool("extract_page", "Read a specific public web URL found in an earlier tool result.", {
     "url": {"type": "string", "maxLength": 2048},
 }, ["url"])
+ALTERNATIVES_TOOL = tool("find_alternatives", "Find local ferry, road, and transit alternatives for an affected trip.", {
+    "trip": {"type": "string", "minLength": 1, "maxLength": 500},
+    "problem": {"type": "string", "minLength": 1, "maxLength": 300},
+}, ["trip", "problem"])
 SUBMIT_TOOL = {
     "name": "submit_brief", "description": "Submit the finished, cited trip brief.",
     "strict": True, "input_schema": anthropic.transform_schema(Brief),
@@ -241,15 +268,38 @@ class TripCheck:
             ):
                 raise ValueError("Use up to 15 domain names.")
             domains = tuple(sorted({domain.lower() for domain in include_domains}))
+        return self._search("news", "Local news", "search_local_news", query, time_range, domains, started)
+
+    def find_alternatives(self, trip: str, problem: str, *, deadline: float) -> dict:
+        started = monotonic()
+        if not isinstance(trip, str) or not isinstance(problem, str):
+            raise ValueError("Supply the trip and problem as text.")
+        trip = " ".join(trip.split())
+        problem = " ".join(problem.split())
+        if not 1 <= len(trip) <= 500 or not 1 <= len(problem) <= 300:
+            raise ValueError("Supply the trip and a concise description of the problem.")
+        remaining = deadline - started
+        if remaining <= 0:
+            raise ValueError("The travel tool budget has expired.")
+        query = f"Puget Sound alternate ferry transit or driving route for {trip[:230]}. Problem: {problem[:100]}"
+        return self._search(
+            "alternatives", "Plan B search", "find_alternatives", query, "month", ALTERNATIVE_DOMAINS,
+            started, timeout=min(TAVILY_TIMEOUT, remaining),
+        )
+
+    def _search(
+        self, prefix: str, label: str, tool_name: str, query: str, time_range: str,
+        domains: tuple[str, ...], started: float, *, timeout: float = TAVILY_TIMEOUT,
+    ) -> dict:
         params = (query.casefold(), time_range, *domains)
-        source_id = "news-" + _fingerprint(json.dumps(params))
+        source_id = prefix + "-" + _fingerprint(json.dumps(params))
         rows = cached_results((self.key, "search", *params),
-                              lambda: search_results(self.client, query, time_range, domains))
+                              lambda: search_results(self.client, query, time_range, domains, timeout))
         urls = sorted({item["url"] for item in rows or []})
         fingerprint = _fingerprint(json.dumps(urls)) if rows is not None else None
-        self.feeds[source_id] = {"id": source_id, "name": f"Local news · {query}", "url": None,
+        self.feeds[source_id] = {"id": source_id, "name": f"{label} · {query}", "url": None,
                                  "ok": rows is not None, "items": rows or [], "hash": fingerprint}
-        self.record("search_local_news", f"{query} · {time_range} · {len(domains)} domains", len(urls), started)
+        self.record(tool_name, f"{query} · {time_range} · {len(domains)} domains", len(urls), started)
         return {"source_id": source_id, "ok": rows is not None, "results": rows or []}
 
     def extract_page(self, url: str) -> dict:
@@ -278,18 +328,38 @@ def ask_claude(trip: str, check: TripCheck, key: str) -> Brief:
     model = os.environ.get("RADAR_MODEL") or DEFAULT_MODEL
     today = datetime.now(PT).strftime("%A %B %d, %Y %I:%M %p PT")
     messages = [{"role": "user", "content": json.dumps({"user_trip": trip})}]
-    began = monotonic()
+    deadline = monotonic() + CLAUDE_BUDGET_SECONDS
+    searched_alternatives = False
+    previous_tools = None
+
+    def find_alternatives(trip: str, problem: str) -> dict:
+        return check.find_alternatives(trip, problem, deadline=deadline)
+
     handlers = {"check_official_sources": check.check_official_sources,
-                "search_local_news": check.search_local_news, "extract_page": check.extract_page}
+                "search_local_news": check.search_local_news, "extract_page": check.extract_page,
+                "find_alternatives": find_alternatives}
     try:
         with anthropic.Anthropic(api_key=key, timeout=25, max_retries=0) as client:
             for turn in range(MAX_TOOL_TURNS):
                 if turn == 0:
                     tools = [OFFICIAL_TOOL]
-                elif turn == MAX_TOOL_TURNS - 1 or monotonic() - began > CLAUDE_BUDGET_SECONDS:
+                elif turn == MAX_TOOL_TURNS - 1 or monotonic() >= deadline:
                     tools = [SUBMIT_TOOL]
                 else:
                     tools = [SEARCH_TOOL, EXTRACT_TOOL, SUBMIT_TOOL]
+                    if not searched_alternatives:
+                        tools.insert(2, ALTERNATIVES_TOOL)
+
+                if previous_tools is not None and tools != previous_tools:
+                    # Claude signs thinking blocks against the tool list that produced them.
+                    # A tool-list change invalidates them while the tool calls and results still apply.
+                    for index, message in enumerate(messages):
+                        if message["role"] == "assistant":
+                            content = [block for block in message["content"]
+                                       if block.type not in {"thinking", "redacted_thinking"}]
+                            messages[index] = {**message, "content": content}
+                    messages = [message for message in messages if message["content"]]
+                previous_tools = tools
 
                 # Some models, including Sonnet 5.5, reject forced tool choice.
                 choice = {"type": "auto", "disable_parallel_tool_use": True}
@@ -317,6 +387,8 @@ def ask_claude(trip: str, check: TripCheck, key: str) -> Brief:
                     brief = Brief.model_validate(call.input)
                     check.record(call.name, brief.status, len(brief.disruptions), started)
                     return brief
+                if call.name == "find_alternatives":
+                    searched_alternatives = True
 
                 failed = False
                 try:
@@ -364,6 +436,78 @@ WSF_BULLETIN = re.compile(
 def _plain(text: str) -> str:
     text = re.sub(r"!?\[([^\]]+)\]\([^)]+\)", r"\1", text)
     return " ".join(text.replace("**", "").split())
+
+
+WSF_SCHEDULES = "https://wsdot.wa.gov/travel/washington-state-ferries"
+DEMO_ALTERNATIVES = {
+    "sea/bi": PlanB(
+        route="Kingston–Edmonds ferry",
+        why="This crossing bypasses the Bainbridge sailing and can carry vehicles.",
+        leave_by=None,
+        steps=[
+            "Check the schedule and vehicle wait for Kingston–Edmonds.",
+            "Travel to Kingston from Bainbridge, or to Edmonds from Seattle.",
+            "Cross on the ferry and continue from the other terminal.",
+        ],
+        citations=[WSF_SCHEDULES, SOURCES[0]["url"]],
+    ),
+    "faunt/va/sw": PlanB(
+        route="Point Defiance–Tahlequah ferry",
+        why="This crossing serves the south end of Vashon via Tacoma.",
+        leave_by=None,
+        steps=[
+            "Check the schedule for Point Defiance–Tahlequah.",
+            "From West Seattle, head south to Point Defiance in Tacoma. From Vashon, head to Tahlequah.",
+            "Take the ferry and allow extra time for the drive at the other end.",
+        ],
+        citations=[WSF_SCHEDULES, SOURCES[0]["url"]],
+    ),
+    "sea/brem": PlanB(
+        route="Kitsap Transit Bremerton Fast Ferry",
+        why="The passenger-only ferry connects Bremerton with Pier 50 in downtown Seattle.",
+        leave_by=None,
+        steps=[
+            "Check the schedule and service alerts for the Bremerton Fast Ferry.",
+            "Leave your car behind if needed and go to the Bremerton fast ferry dock or Pier 50 in Seattle.",
+            "Board the fast ferry and continue on foot or by transit after landing.",
+        ],
+        citations=["https://www.kitsaptransit.com/service/fast-ferry/bremerton-fast-ferry"],
+    ),
+    "ed/king": PlanB(
+        route="Seattle–Bainbridge Island ferry",
+        why="The Bainbridge crossing provides another vehicle ferry between Kitsap and the Seattle side.",
+        leave_by=None,
+        steps=[
+            "Check the schedule and vehicle wait for Seattle–Bainbridge Island.",
+            "Head to the Bainbridge terminal from Kingston, or to Colman Dock from Edmonds.",
+            "Cross on the ferry and continue by road to your destination.",
+        ],
+        citations=[WSF_SCHEDULES, SOURCES[0]["url"]],
+    ),
+}
+DEMO_LINK_ALTERNATIVE = PlanB(
+    route="Link 2 Line via I-90",
+    why="The 2 Line connects the Eastside and Seattle without using the SR 520 bridge.",
+    leave_by=None,
+    steps=[
+        "Check the schedule and alerts for the 2 Line.",
+        "Use a nearby 2 Line station, such as Westlake in Seattle or Redmond Technology on the Eastside.",
+        "Ride across the lake and walk or transfer to reach your destination.",
+    ],
+    citations=["https://www.soundtransit.org/ride-with-us/routes-schedules/2-line", SOURCES[1]["url"]],
+)
+
+
+def fake_plan_b(route_text: str) -> PlanB | None:
+    if re.search(r"\b(?:sr[\s-]*520|(?:via|on) 520|520 bridge)\b", route_text):
+        return DEMO_LINK_ALTERNATIVE
+    if "southworth" in route_text and "vashon" not in route_text:
+        return None
+    return next(
+        (plan for route, plan in DEMO_ALTERNATIVES.items()
+         if any(place in route_text for place in FERRY_ROUTES[route][1])),
+        None,
+    )
 
 
 def fake_brief(trip: str, sources: list[dict], news: dict) -> Brief:
@@ -417,6 +561,15 @@ def fake_brief(trip: str, sources: list[dict], news: dict) -> Brief:
             alternative=None, source_url=item["url"], source_id=news["source_id"],
         ))
     impacts = [item for item in disruptions if item.affects_user]
+    clear = all(source["ok"] for source in sources) and news["ok"] and not disruptions
+    if clear:
+        return Brief(
+            headline="No current travel advisories found",
+            status="clear",
+            advice=["Check the operator's schedule before leaving."],
+            disruptions=[],
+        )
+
     return Brief(
         headline=("Check the advisories for your route" if impacts else "Review current travel advisories"),
         status="watch",
@@ -425,18 +578,37 @@ def fake_brief(trip: str, sources: list[dict], news: dict) -> Brief:
             if impacts else "Check your route and departure time with the operator before leaving."
         ],
         disruptions=(impacts + [item for item in disruptions if not item.affects_user])[:12],
+        plan_b=fake_plan_b(route_text),
     )
 
 
-def cited_disruptions(brief: Brief, feeds: list[dict], changed: list[str]) -> list[dict]:
+def feed_citations(feeds: list[dict]) -> dict[str, list[str]]:
     citations: dict[str, list[str]] = {}
     for feed in feeds:
         if not feed["ok"]:
             continue
         urls = [item["url"] for item in feed["items"]] if "items" in feed else [feed["url"]]
         for url in urls:
-            citations.setdefault(url, []).append(feed["id"])
+            try:
+                parsed = urlsplit(url)
+                if parsed.scheme in {"http", "https"} and parsed.hostname and not parsed.username:
+                    citations.setdefault(url, []).append(feed["id"])
+            except ValueError:
+                continue
+    return citations
 
+
+def cited_plan_b(brief: Brief, citations: dict[str, list[str]], is_demo: bool) -> dict | None:
+    plan = brief.plan_b
+    if brief.status == "clear" or plan is None:
+        return None
+    urls = list(dict.fromkeys(url for url in plan.citations if url in citations))
+    if not urls and not is_demo:
+        return None
+    return {**plan.model_dump(), "citations": urls}
+
+
+def cited_disruptions(brief: Brief, citations: dict[str, list[str]], changed: list[str]) -> list[dict]:
     disruptions = []
     titles = set()
     for disruption in brief.disruptions:
@@ -475,11 +647,16 @@ def radar(trip: str, prev: dict[str, str] | None = None) -> dict:
         raise RadarError(503, "The travel feeds are temporarily unavailable. Try Recheck in a moment.")
 
     snapshot, changed = monitor(feeds, prev or {})
+    citations = feed_citations(feeds)
     checked = datetime.now(PT)
     checked_at = checked.strftime("%I:%M %p PT, %a %b").lstrip("0")
     return {
         "checked_at": f"{checked_at} {checked.day}",
-        "brief": {**brief.model_dump(), "disruptions": cited_disruptions(brief, feeds, changed)},
+        "brief": {
+            **brief.model_dump(),
+            "disruptions": cited_disruptions(brief, citations, changed),
+            "plan_b": cited_plan_b(brief, citations, is_demo),
+        },
         "snapshot": snapshot,
         "changed": changed,
         "first_check": not prev,
