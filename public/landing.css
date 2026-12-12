@@ -120,33 +120,24 @@
 }
 
 .sailing-visual { position: relative; width: min(100%, 560px); }
-.signal-scope { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-#signal-node {
-  position: absolute;
-  inset: 9px 9px auto auto;
-  padding: 3px 9px;
-  border: 1px solid var(--palette-detail);
-  border-radius: 99px;
-  background: var(--palette-control);
-  box-shadow: 0 0 14px #94d7b855;
-  font-size: .72rem;
-  font-weight: 700;
-}
 .signal-trace { width: min(100%, 560px); min-width: 0; }
 #signal-status { color: var(--muted); font-size: .8rem; }
-#signal-paths { position: absolute; inset: 0; }
-.signal-beam {
-  position: absolute;
-  height: 2px;
-  transform-origin: left center;
-  background: linear-gradient(90deg, transparent, var(--palette-detail) 45%, var(--route-light));
-  box-shadow: 0 0 7px var(--palette-detail);
-  animation: signal-flight var(--signal-time, 650ms) var(--signal-delay) ease-out both;
+#signal-paths {
+  display: block;
+  width: min(100%, 440px);
+  height: auto;
+  margin: 4px auto;
+  fill: none;
+  stroke-linecap: round;
 }
-@keyframes signal-flight {
-  from { transform: rotate(var(--signal-angle)) scaleX(.05); opacity: 0; }
-  55% { transform: rotate(var(--signal-angle)) scaleX(1); opacity: 1; }
-  to { transform: rotate(var(--signal-angle)) scaleX(1); opacity: 0; }
+#signal-paths text { fill: var(--muted); font-size: 12px; text-anchor: middle; }
+#signal-paths circle { fill: var(--palette-control); stroke: var(--rule); }
+#signal-paths [data-reached] circle { stroke: var(--palette-detail); }
+.signal-track { stroke: var(--rule); stroke-width: 1.5; }
+[data-reached] .signal-track { stroke: color-mix(in srgb, var(--palette-detail) 65%, var(--rule)); }
+.signal-pulse { stroke-width: 3; }
+@media (prefers-reduced-motion: reduce) {
+  .signal-pulse { display: none; }
 }
 #signal-log {
   display: flex;

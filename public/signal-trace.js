@@ -1,5 +1,3 @@
-import { mapPlaces, places } from "./sound-geometry.js";
-
 export function addTavilyBadge(container, name, simulated) {
   const label = simulated ? `${name} (demo)` : name;
   if ([...container.children].some((badge) => badge.textContent === label)) return;
@@ -44,17 +42,29 @@ export function createSignalTrace(element, safeUrl) {
   const node = document.getElementById("signal-node");
   const status = document.getElementById("signal-status");
   const capabilities = document.getElementById("signal-capabilities");
-  const ferry = document.getElementById("sailing-ferry");
+  const stages = Array.from(paths.querySelectorAll("[data-signal-stage]"), (track) => ({
+    track,
+    pulse: document.querySelector(`#signal-pulse-${track.dataset.signalStage} animateTransform`),
+  }));
+  const [fromSources, fromTavily, toBrief] = stages;
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const sources = new Map();
-  let route = [];
 
-  function reset(trip, sample, demo) {
-    route = mapPlaces(trip);
+  function fire({ track, pulse }, delay = 0) {
+    track.setAttribute("data-reached", "");
+    if (!motion.matches) pulse.beginElementAt?.(delay);
+  }
+
+  function finish(demo) {
+    node.textContent = demo ? "Demo" : "Claude";
+    if (!toBrief.track.hasAttribute("data-reached")) fire(toBrief);
+  }
+
+  function reset(sample, demo) {
     sources.clear();
-    paths.replaceChildren();
+    for (const { track } of stages) track.removeAttribute("data-reached");
     log.replaceChildren();
     capabilities.replaceChildren();
-    node.closest(".signal-scope").hidden = sample;
     status.closest(".signal-trace").hidden = sample;
     node.textContent = demo ? "Demo" : "Claude";
     status.textContent = "Waiting for tool activity…";
@@ -87,26 +97,12 @@ export function createSignalTrace(element, safeUrl) {
 
     node.textContent = step.simulated ? "Demo" : "Claude";
     status.textContent = `${label} · ${step.context}`;
-    const bounds = paths.getBoundingClientRect();
-    const target = node.getBoundingClientRect();
-    const boat = ferry.getBoundingClientRect();
-    const stops = mapPlaces(detail + " " + step.context);
-    if (!stops.length && source && !source.domain.startsWith("wsdot.com")) stops.push(...route);
-    const [mapX, mapY] = places[stops[0]] || [];
-    const x = mapX ? bounds.width * (.18 + .54 * mapX / 480) : boat.x + boat.width / 2 - bounds.x;
-    const y = mapY ? bounds.height * (.46 + .35 * mapY / 398) : boat.y + boat.height / 2 - bounds.y;
-    const slot = paths.childElementCount % 5;
-    const startY = y + slot * 3;
-    const dx = target.x + target.width / 2 - bounds.x - x;
-    const dy = target.y + target.height / 2 - bounds.y - startY;
-    const beam = element("div", "signal-beam");
-    beam.style.left = `${x}px`;
-    beam.style.top = `${startY}px`;
-    beam.style.width = `${Math.hypot(dx, dy)}px`;
-    beam.style.setProperty("--signal-angle", `${Math.atan2(dy, dx)}rad`);
-    beam.style.setProperty("--signal-delay", `${slot * 38}ms`);
-    paths.append(beam);
-    beam.addEventListener("animationend", () => beam.remove(), { once: true });
+    if (capability) {
+      fire(fromSources);
+      fire(fromTavily, .14);
+    } else if (step.tool === "claude tool_use" && step.context === "submit_brief") {
+      finish(step.simulated);
+    }
     log.append(card);
     log.scrollLeft = log.scrollWidth;
   }
@@ -148,5 +144,5 @@ export function createSignalTrace(element, safeUrl) {
     }
   }
 
-  return { reset, record, sources, takeTransfers, flyToSources };
+  return { reset, record, finish, sources, takeTransfers, flyToSources };
 }

@@ -5,6 +5,7 @@ import { addTavilyBadge, createSignalTrace, readTripResponse } from "./signal-tr
 import { createDepartureScenarios, departureLabel, firstOffset, lastOffset, statusLabels } from "./what-if.js";
 import { setupSoundEffects } from "./sound-effects.js";
 import { shareBriefCard } from "./share-card.js";
+import { numberTicker } from "./number-ticker.js";
 
 const $ = (id) => document.getElementById(id);
 const form = $("trip-form");
@@ -30,6 +31,9 @@ const pushIn = mountLanding(document.querySelector(".screen"));
 const signals = createSignalTrace(element, safeUrl);
 const departureOffset = $("departure-offset");
 const sounds = setupSoundEffects($("sound-toggle"));
+const tripBrief = $("trip-brief");
+const borderBeam = tripBrief.querySelector(".border-beam");
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 const verdicts = {
   clear: ["Clear", "ok"],
@@ -82,6 +86,7 @@ let generativeReady = false;
 let departureScenarios;
 let currentScenario;
 let checkedEntries;
+let borderFlash;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -262,7 +267,7 @@ function alertRow(tag, title, details, iconName) {
   return row;
 }
 
-function renderUpdates(result, entries) {
+function renderUpdates(result, entries, liveDeparture) {
   const { brief, changed, first_check: firstCheck, sources } = result;
   const sourceNames = new Map(sources.map((source) => [source.id, source.name]));
   const onRoute = ({ item, tag }) => item.affects_user || tag === "NEW";
@@ -305,20 +310,27 @@ function renderUpdates(result, entries) {
   $("source-gaps").hidden = !gaps;
 
   const stats = [];
+  const appendStat = (tone, ...parts) => {
+    const stat = element("li", "stat" + (tone ? " tone-" + tone : ""));
+    stat.append(...parts);
+    stats.push(stat);
+  };
+  const count = (value) => liveDeparture ? String(value) : numberTicker(value);
   const mine = entries.filter(onRoute).length;
   const hazards = brief.hazards?.length ?? 0;
   const impactfulEvents = (brief.events ?? []).filter(({ impact }) => impact !== "low");
-  if (mine || (clear && !hazards && !impactfulEvents.length))
-    stats.push([mine ? `${mine} on your route` : "Route looks clean", mine ? (brief.status === "disrupted" ? "cancel" : "warn") : "ok"]);
-  if (hazards) stats.push([`${hazards} trip ${hazards === 1 ? "hazard" : "hazards"}`,
-    brief.hazards.some(({ severity }) => severity === "severe") ? "cancel" : "warn"]);
-  if (impactfulEvents.length) stats.push([`${impactfulEvents.length} ${impactfulEvents.length === 1 ? "event" : "events"} affecting travel`,
-    impactfulEvents.some(({ impact }) => impact === "high") ? "cancel" : "warn"]);
-  if (others.length) stats.push([`${others.length} elsewhere`, ""]);
+  if (mine) appendStat(brief.status === "disrupted" ? "cancel" : "warn", count(mine), " on your route");
+  else if (clear && !hazards && !impactfulEvents.length) appendStat("ok", "Route looks clean");
+  if (hazards) appendStat(brief.hazards.some(({ severity }) => severity === "severe") ? "cancel" : "warn",
+    count(hazards), hazards === 1 ? " trip hazard" : " trip hazards");
+  if (impactfulEvents.length) appendStat(impactfulEvents.some(({ impact }) => impact === "high") ? "cancel" : "warn",
+    count(impactfulEvents.length), impactfulEvents.length === 1 ? " event affecting travel" : " events affecting travel");
+  if (others.length) appendStat("", count(others.length), " elsewhere");
   const live = sources.filter((source) => source.ok).length;
-  stats.push([`${live}/${sources.length} sources ${result.demo_mode ? "in demo" : "available"}`, live === sources.length ? "" : "warn"]);
-  if (!firstCheck && changed.length) stats.push([`${changed.length} changed`, "warn"]);
-  $("hero-stats").replaceChildren(...stats.map(([text, tone]) => element("li", "stat" + (tone ? " tone-" + tone : ""), text)));
+  appendStat(live === sources.length ? "" : "warn", count(live), "/", String(sources.length),
+    result.demo_mode ? " sources in demo" : " sources available");
+  if (!firstCheck && changed.length) appendStat("warn", count(changed.length), " changed");
+  $("hero-stats").replaceChildren(...stats);
   $("hero-stats").hidden = false;
 }
 
@@ -392,8 +404,10 @@ function renderTrace({ trace: steps = [], tavily_capabilities: capabilities = []
     const heading = element("div", "step-heading");
     heading.append(element("strong", "", label), element("span", "mono", `${step.ms} ms`));
     const count = step.result_count;
-    const activity = [step.args_summary, `${count} result${count === 1 ? "" : "s"}`];
-    detail.append(heading, element("p", "", activity.filter(Boolean).join(" · ")));
+    const activity = element("p");
+    if (step.args_summary) activity.append(step.args_summary, " · ");
+    activity.append(numberTicker(count), count === 1 ? " result" : " results");
+    detail.append(heading, activity);
     row.append(marker, detail);
     return row;
   }));
@@ -626,6 +640,13 @@ function showDeparture(offset, live = false) {
   const scenario = departureScenarios.scenarios.get(offset);
   const [label, tone] = verdicts[scenario.status];
   const ring = $("status-ring");
+  tripBrief.dataset.verdict = scenario.status;
+  if (currentScenario?.status !== scenario.status && !reducedMotion.matches) {
+    borderFlash?.cancel();
+    borderFlash = borderBeam.animate([{ opacity: 1 }, { opacity: .48 }], {
+      duration: 280, easing: getComputedStyle(tripBrief).getPropertyValue("--ease-out").trim(),
+    });
+  }
   verdict.textContent = label;
   verdict.className = "tone-" + tone;
   ring.setAttribute("class", "tone-" + tone);
@@ -656,7 +677,7 @@ function showDeparture(offset, live = false) {
     item: { ...item, on_route: item.on_route ?? item.affects_user, affects_user: active.has(disruptionKey(item)) },
     tag,
   })) : checkedEntries;
-  renderUpdates({ ...latestResult, brief: selectedBrief }, entries);
+  renderUpdates({ ...latestResult, brief: selectedBrief }, entries, live);
   if (!live || (scenario.status === "disrupted" && currentScenario?.status !== scenario.status)) {
     sounds.result(scenario.status === "disrupted", !live);
   }
@@ -687,7 +708,8 @@ function renderBrief(result, trip) {
   const changed = result.monitor?.changed_count ?? 0;
   monitorChip.hidden = !result.monitor;
   monitorChip.className = `badge monitor tone-${changed ? "warn" : "ok"}`;
-  monitorChip.textContent = `Monitor: ${changed} ${changed === 1 ? "source changed" : "sources changed"} since your last check`;
+  monitorChip.replaceChildren("Monitor: ", numberTicker(changed),
+    changed === 1 ? " source changed since your last check" : " sources changed since your last check");
   const targets = renderSources(result.sources, result.changed);
   latestResult = { ...result, trip };
   departureScenarios = createDepartureScenarios(brief, checkedEntries);
@@ -737,7 +759,7 @@ async function checkTrip(trip, sample = false) {
   loading.classList.remove("checking-docking", "checking-complete");
   $("announcement").textContent = "Checking your trip.";
   $("checking-time").textContent = "0 s elapsed";
-  signals.reset(trip, sample, !$("demo-mode").hidden);
+  signals.reset(sample, !$("demo-mode").hidden);
   const progressTimer = setInterval(() => {
     $("checking-time").textContent = `${Math.floor((performance.now() - started) / 1000)} s elapsed`;
   }, 1000);
@@ -761,6 +783,7 @@ async function checkTrip(trip, sample = false) {
     for (const step of bufferedSteps) signals.record(step);
     const { result, error } = await request;
     if (error) throw error;
+    if (!sample) signals.finish(result.demo_mode);
     const transfers = signals.takeTransfers();
     await dockFerry();
     const targets = renderBrief(result, trip);
