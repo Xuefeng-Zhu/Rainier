@@ -4,31 +4,39 @@ const $ = (id) => document.getElementById(id);
 const form = $("trip-form");
 const tripInput = $("trip");
 const submitButton = $("submit");
-const recheckButton = $("recheck");
 const presets = Array.from(form.querySelectorAll("[data-trip]"));
-
+const controls = [tripInput, submitButton, ...presets];
 const snapshotKey = "seattle-ferry-bridge-radar.snapshot";
-const statuses = { clear: "✓", watch: "!", disrupted: "×" };
-const modes = {
-  ferry: ["⛴", "Ferry"],
-  bridge: ["🌉", "Bridge"],
-  road: ["🚘", "Road"],
-  rail: ["🚈", "Rail"],
-  bus: ["🚌", "Bus"],
-  weather: ["🌧", "Weather"],
+
+const verdicts = {
+  ok: ["Good to go.", "Clear", "ok"],
+  watch: ["Heads up.", "Advisory", "warn"],
+  disrupted: ["Plan B.", "Disrupted", "cancel"],
 };
-const loadingSteps = [
-  "Reading WSF bulletins…",
-  "Checking Sound Transit, Metro, and WSDOT alerts…",
-  "Searching local news for road, bridge, and weather updates…",
-  "Comparing sources with your last check…",
-];
+const alertStyles = {
+  NEW: ["warn", "works"],
+  CANCELLED: ["cancel", "cancel"],
+  RESOLVED: ["ok", "check"],
+  "HEADS UP": ["warn", "works"],
+  CLEAR: ["ok", "check"],
+};
+const modeIcons = { ferry: "ferry", bus: "bus", weather: "weather" };
+const toolIcons = {
+  check_official_sources: "shield",
+  search_local_news: "search",
+  extract_page: "page",
+  submit_brief: "check",
+};
+const resolved = /\b(?:back (?:on schedule|in service|to normal)|resumed|reopened|(?:alert|delay|closure|issue) (?:has been )?(?:cleared|resolved))\b/i;
+const cancelled = /\b(?:cancel(?:l)?(?:ed|ation)|will not (?:sail|run|operate))\b/i;
+const severity = { major: 2, minor: 1, info: 0 };
 
 let snapshot = {};
 let lastRequestedTrip = "";
+let previousDisruptions = new Set();
+let previousTrip = "";
 let checking = false;
 let receivedBrief = false;
-let demoMode = false;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -37,18 +45,32 @@ function element(tag, className, text) {
   return node;
 }
 
-function sourceLink(url, label, className) {
-  let destination;
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const use = document.createElementNS(ns, "use");
+  svg.classList.add("icon");
+  svg.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", "#icon-" + name);
+  svg.append(use);
+  return svg;
+}
+
+function safeUrl(url) {
   try {
-    destination = new URL(url);
+    const destination = new URL(url);
+    if (["https:", "http:"].includes(destination.protocol)) return destination.href;
   } catch {
-    return element("span", className, label);
+    // A source without a usable URL is displayed as text.
   }
-  if (!["https:", "http:"].includes(destination.protocol)) {
-    return element("span", className, label);
-  }
-  const link = element("a", className, label);
-  link.href = destination.href;
+  return "";
+}
+
+function sourceLink(url, label) {
+  const href = safeUrl(url);
+  if (!href) return element("span", "", label);
+  const link = element("a", "", label);
+  link.href = href;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
   return link;
@@ -61,7 +83,7 @@ function loadSnapshot() {
       return Object.fromEntries(Object.entries(saved).filter(([, hash]) => typeof hash === "string"));
     }
   } catch {
-    // The current tab still monitors changes when browser storage is unavailable.
+    // Keep monitoring in the current tab if storage is unavailable.
   }
   return snapshot;
 }
@@ -71,92 +93,162 @@ function saveSnapshot(next) {
   try {
     localStorage.setItem(snapshotKey, JSON.stringify(next));
   } catch {
-    // Keep the in-memory copy for the next check in this tab.
+    // Keep the in-memory copy for the next check.
   }
 }
 
-function showDemoMode(enabled) {
-  demoMode = enabled;
-  $("demo-mode").hidden = !enabled;
+function disruptionKey(item) {
+  return JSON.stringify([item.source_url, item.title.trim().toLowerCase()]);
 }
 
-function renderSources(sources, changedSources) {
+function disruptionTag(item, changedSources, repeatedTrip) {
+  if (resolved.test(item.title)) return "RESOLVED";
+  if (cancelled.test(item.title)) return "CANCELLED";
+  if (repeatedTrip && (item.changed || changedSources.has(item.source_id))
+      && !previousDisruptions.has(disruptionKey(item))) return "NEW";
+  return "HEADS UP";
+}
+
+function alertRow(tag, title, details, iconName) {
+  const [tone, defaultIcon] = alertStyles[tag];
+  const row = element("li", "alert tone-" + tone);
+  const marker = element("span", "alert-icon");
+  marker.append(icon(iconName || defaultIcon));
+  row.append(marker, element("h3", "", title), details, element("span", "badge", tag));
+  return row;
+}
+
+function renderUpdates(result, trip, entries) {
+  const { brief, changed, first_check: firstCheck, sources } = result;
+  const sourceNames = new Map(sources.map((source) => [source.id, source.name]));
+  const changesWithNewAlerts = new Set();
+  const rows = entries.map(({ item, tag }) => {
+    if (tag === "NEW") changesWithNewAlerts.add(item.source_id);
+    const details = element("div", "alert-meta");
+    const source = element("p");
+    source.append(sourceLink(item.source_url, sourceNames.get(item.source_id) || "Source"));
+    if (item.affects_user) source.append(" · Affects your trip");
+    details.append(source);
+    const timing = [item.where, item.when].filter(Boolean).join(" · ");
+    if (timing) details.append(element("p", "", timing));
+    if (item.summary && item.summary !== item.title) details.append(element("p", "", item.summary));
+    if (item.alternative) details.append(element("p", "", "Alternative · " + item.alternative));
+    const modeIcon = ["RESOLVED", "CANCELLED"].includes(tag) ? null : modeIcons[item.mode];
+    return alertRow(tag, item.title, details, modeIcon);
+  });
+
+  for (const source of sources) {
+    if (!changed.includes(source.id) || changesWithNewAlerts.has(source.id)) continue;
+    const details = element("p", "alert-meta");
+    details.append(sourceLink(source.url, source.name));
+    rows.push(alertRow("NEW", "Source updated since your last check", details, "page"));
+  }
+
+  const clear = brief.status === "clear" || brief.status === "ok";
+  if (clear && !entries.some(({ item, tag }) => item.affects_user && tag !== "RESOLVED")) {
+    rows.push(alertRow("CLEAR", "No active disruptions reported for your trip",
+      element("p", "alert-meta", "Based on the sources checked.")));
+  }
+  if (!rows.length) rows.push(element("li", "empty", "No disruptions to display from this check."));
+  $("updates-list").replaceChildren(...rows);
+
+  const notes = [];
+  if (!firstCheck) {
+    notes.push(changed.length
+      ? `${changed.length} ${changed.length === 1 ? "source" : "sources"} updated since your last check.`
+      : "No source changes detected since your last check.");
+  }
+  const gaps = sources.filter((source) => !source.ok).length;
+  if (gaps) notes.push(`${gaps} ${gaps === 1 ? "source was" : "sources were"} unavailable.`);
+  $("monitor").textContent = notes.join(" ");
+  $("monitor").hidden = !notes.length;
+
+  previousTrip = trip;
+  previousDisruptions = new Set(entries.map(({ item }) => disruptionKey(item)));
+}
+
+function renderSources(sources, changed) {
+  $("sources").hidden = !sources.length;
   $("source-list").replaceChildren(...sources.map((source) => {
-    const item = element("li");
-    const dot = element("span", source.ok ? "dot ok" : "dot");
-    dot.setAttribute("aria-hidden", "true");
-    item.append(dot, element("span", "sr-only", source.ok ? "Available" : "Unavailable"));
-    item.append(source.url ? sourceLink(source.url, source.name) : element("span", "", source.name));
-    if (changedSources.includes(source.id)) item.append(element("span", "change-chip", "Updated"));
-    return item;
+    const row = element("li");
+    const label = source.url ? sourceLink(source.url, source.name) : element("span", "", source.name);
+    row.append(label, element("span", source.ok ? "badge tone-ok" : "badge tone-cancel",
+      source.ok ? "Available" : "Unavailable"));
+    if (changed.includes(source.id)) row.append(element("span", "badge tone-warn", "Updated"));
+    return row;
   }));
-  $("sources-empty").hidden = true;
-  $("source-list").hidden = false;
 }
 
-function renderCard(disruption) {
-  const card = element("article", "card");
-  const chips = element("div", "card-top");
-  const [icon, modeLabel] = modes[disruption.mode];
-  const mode = element("span", "mode");
-  const mark = element("span", "", icon);
-  mark.setAttribute("aria-hidden", "true");
-  mode.append(mark, modeLabel);
-  const severityLabel = disruption.severity;
-  const severity = element("span", "severity", severityLabel[0].toUpperCase() + severityLabel.slice(1));
-  severity.dataset.severity = severityLabel;
-  chips.append(mode, severity);
-  if (disruption.changed) chips.append(element("span", "change-chip", "NEW since your last check"));
-
-  card.append(chips, element("h4", "", disruption.title));
-  card.append(element("p", "card-meta", [disruption.where, disruption.when].filter(Boolean).join(" · ")));
-  card.append(element("p", "card-summary", disruption.summary));
-  if (disruption.alternative) {
-    const alternative = element("p", "alternative");
-    alternative.append(element("strong", "", "Alternative"), " · ", disruption.alternative);
-    card.append(alternative);
-  }
-  card.append(sourceLink(disruption.source_url, "View source ↗", "card-source"));
-  return card;
-}
-
-function renderGroup(id, disruptions, emptyMessage) {
-  const nodes = disruptions.length ? disruptions.map(renderCard) : [element("p", "empty", emptyMessage)];
-  $(id).replaceChildren(...nodes);
+function renderTrace(steps, demoMode) {
+  const trace = $("trace");
+  trace.hidden = !steps.length;
+  trace.open = false;
+  $("trace-title").textContent = demoMode ? "How Sound Check checked" : "How Claude checked";
+  $("trace-steps").replaceChildren(...steps.map((step) => {
+    const row = element("li");
+    const marker = element("span", "timeline-icon");
+    marker.append(icon(toolIcons[step.tool] || "trace"));
+    const detail = element("div");
+    const heading = element("div", "step-heading");
+    heading.append(element("code", "", step.tool), element("span", "mono", `${step.ms} ms`));
+    const count = step.result_count;
+    const args = step.args_summary.length > 120 ? step.args_summary.slice(0, 119) + "…" : step.args_summary;
+    detail.append(heading, element("p", "", [args, `${count} result${count === 1 ? "" : "s"}`].filter(Boolean).join(" · ")));
+    row.append(marker, detail);
+    return row;
+  }));
 }
 
 function renderBrief(result, trip) {
-  const { brief, checked_at, changed, first_check, sources } = result;
-  const gaps = sources.filter((source) => !source.ok).length;
+  const { brief, checked_at: checkedAt, demo_mode: demoMode } = result;
+  const [headline, label, tone] = verdicts[brief.status === "clear" ? "ok" : brief.status];
+  const [time, date] = checkedAt.split(", ");
+  const changedSources = new Set(result.changed);
+  const entries = brief.disruptions.map((item) => ({
+    item,
+    tag: disruptionTag(item, changedSources, trip === previousTrip),
+  })).sort((a, b) => Number(a.tag === "RESOLVED") - Number(b.tag === "RESOLVED")
+    || Number(b.item.affects_user) - Number(a.item.affects_user)
+    || severity[b.item.severity] - severity[a.item.severity]);
 
-  showDemoMode(result.demo_mode);
-  $("checked-trip").textContent = trip;
-  $("last-checked").textContent = `Last checked ${checked_at}`;
-  $("status-banner").dataset.status = brief.status;
-  $("status-icon").textContent = statuses[brief.status];
-  $("status-label").textContent = brief.status;
+  $("demo-mode").hidden = !demoMode;
+  $("checked-date").textContent = date || "";
+  $("checked-time").textContent = time;
+  $("checked-at").hidden = false;
+  $("verdict").textContent = headline;
+  $("verdict-label").textContent = label;
+  $("verdict-label").className = "hero-status mono tone-" + tone;
+  $("verdict-label").hidden = false;
+  $("trip-copy").textContent = trip;
+
+  const top = entries.find(({ tag }) => tag !== "RESOLVED");
+  const notice = $("top-disruption");
+  notice.hidden = !top;
+  if (top) {
+    const href = safeUrl(top.item.source_url);
+    if (href) {
+      notice.href = href;
+      notice.target = "_blank";
+      notice.rel = "noopener noreferrer";
+    } else {
+      notice.removeAttribute("href");
+    }
+    $("notice-text").textContent = "Heads up · " + top.item.title;
+  }
+
+  const stops = trip.split("→").map((stop) => stop.trim()).filter(Boolean);
+  const route = stops.length > 1 && stops.length <= 4 ? stops : [trip];
+  $("journey-stops").replaceChildren(...route.map((stop) => element("li", "", stop)));
   $("headline").textContent = brief.headline;
   $("advice").replaceChildren(...brief.advice.map((step) => element("li", "", step)));
-
-  let monitorMessage = "";
-  if (!first_check) {
-    monitorMessage = changed.length
-      ? `${changed.length} ${changed.length === 1 ? "source" : "sources"} updated since your last check.`
-      : "No source changes detected since your last check.";
-  }
-  if (gaps) {
-    const gapMessage = `${gaps} ${gaps === 1 ? "source was" : "sources were"} unavailable.`;
-    monitorMessage = [monitorMessage, gapMessage].filter(Boolean).join(" ");
-  }
-  $("monitor").textContent = monitorMessage;
-
-  renderGroup("relevant", brief.disruptions.filter((item) => item.affects_user),
-    "No trip impacts found in the available sources.");
-  renderGroup("elsewhere", brief.disruptions.filter((item) => !item.affects_user),
-    "No other disruptions found in the available sources.");
-  renderSources(sources, changed);
+  renderUpdates(result, trip, entries);
+  renderTrace(result.trace || [], demoMode);
+  renderSources(result.sources, result.changed);
+  $("check-credit").textContent = demoMode
+    ? "Checked live with Tavily Search + Extract · Demo mode"
+    : "Checked live by Claude with Tavily Search + Extract";
   $("results").hidden = false;
-  $("announcement").textContent = `${brief.status}. ${brief.headline}`;
+  $("announcement").textContent = headline + " " + brief.headline;
 }
 
 async function checkTrip(trip) {
@@ -164,25 +256,30 @@ async function checkTrip(trip) {
 
   checking = true;
   lastRequestedTrip = trip;
-  const controls = [submitButton, recheckButton, tripInput, ...presets];
   controls.forEach((control) => { control.disabled = true; });
-  recheckButton.hidden = false;
-  $("ready").hidden = true;
   $("error").hidden = true;
   $("results").hidden = true;
-  $("announcement").textContent = "";
-  $("loading-step").textContent = loadingSteps[0];
-  $("loading").hidden = false;
+  $("top-disruption").hidden = true;
+  $("checked-at").hidden = true;
+  $("verdict-label").hidden = true;
+  $("verdict").textContent = "Checking…";
+  $("trip-copy").textContent = trip;
 
+  const steps = [
+    "Reading official ferry and transit bulletins",
+    "Looking for updates along your route",
+    "Preparing your trip brief",
+  ].map((label) => element("li", "", label));
+  steps[0].setAttribute("aria-current", "step");
+  $("loading-steps").replaceChildren(...steps);
+  $("loading").hidden = false;
+  $("announcement").textContent = "Checking your trip.";
   let step = 0;
   const progress = setInterval(() => {
+    steps[step].removeAttribute("aria-current");
     step += 1;
-    if (step < loadingSteps.length) {
-      $("loading-step").textContent = loadingSteps[step];
-    } else {
-      $("loading-step").textContent = demoMode ? "Building a demo brief…" : "Preparing your trip brief with Claude…";
-      clearInterval(progress);
-    }
+    steps[step].setAttribute("aria-current", "step");
+    if (step === steps.length - 1) clearInterval(progress);
   }, 1800);
 
   try {
@@ -193,15 +290,20 @@ async function checkTrip(trip) {
     });
     const result = await response.json();
     if (!response.ok) {
-      throw new Error(typeof result.detail === "string" ? result.detail : "The trip check failed. Try Recheck.");
+      throw new Error(typeof result.detail === "string" ? result.detail : "The trip check failed. Try again.");
     }
     renderBrief(result, trip);
     saveSnapshot(result.snapshot);
     receivedBrief = true;
+    $("verdict").focus();
   } catch (error) {
-    $("error").textContent = error instanceof SyntaxError
-      ? "The radar returned an incomplete response. Try Recheck."
-      : error.message;
+    $("verdict").textContent = "Check unavailable.";
+    $("announcement").textContent = "";
+    $("error-message").textContent = error instanceof SyntaxError
+      ? "Sound Check received an incomplete response. Try again."
+      : error instanceof TypeError
+        ? "Sound Check couldn’t connect. Try again."
+        : error.message;
     $("error").hidden = false;
   } finally {
     clearInterval(progress);
@@ -229,14 +331,16 @@ for (const preset of presets) {
   });
 }
 
-recheckButton.addEventListener("click", () => {
-  tripInput.value = lastRequestedTrip;
-  checkTrip(lastRequestedTrip);
-});
+for (const id of ["recheck", "retry"]) {
+  $(id).addEventListener("click", () => {
+    tripInput.value = lastRequestedTrip;
+    checkTrip(lastRequestedTrip);
+  });
+}
 
 fetch("/api/health")
   .then((response) => response.ok ? response.json() : null)
   .then((health) => {
-    if (health && !receivedBrief) showDemoMode(health.demo_mode);
+    if (health && !receivedBrief) $("demo-mode").hidden = !health.demo_mode;
   })
-  .catch(() => { /* The radar request can report a connection error if the user runs a check. */ });
+  .catch(() => { /* A trip check can report a connection error. */ });

@@ -3,104 +3,131 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f7f1">
+  <meta name="theme-color" content="#101923">
   <meta name="description" content="Check Seattle ferry, bridge, road, and transit advisories for your trip.">
-  <title>Seattle Ferry &amp; Bridge Radar</title>
+  <title>Sound Check · Puget Sound commute radar</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header class="masthead">
-    <div class="wrap header-inner">
+  <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-waves" viewBox="0 0 24 24"><path d="M3 8c3-3 6-3 9 0s6 3 9 0M3 13c3-3 6-3 9 0s6 3 9 0M3 18c3-3 6-3 9 0s6 3 9 0"/></symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+    <symbol id="icon-ferry" viewBox="0 0 24 24"><path d="M5 12V8h14v4M9 8V4h6v4m-3 2-9 4 2 4m7-8 9 4-2 4M2 20c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2"/></symbol>
+    <symbol id="icon-works" viewBox="0 0 24 24"><path d="M3 8h18v8H3zM6 16v4m12-4v4M8 8l-5 7m12-7-6 8m12-7-5 7"/></symbol>
+    <symbol id="icon-cancel" viewBox="0 0 24 24"><path d="M8 8h11v4M9 4h6v4M12 10l-9 4 2 4m10-7 6 3-2 4M2 20c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2M3 3l18 18"/></symbol>
+    <symbol id="icon-bus" viewBox="0 0 24 24"><path d="M6 18h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2zm0 0v2m12-2v2M4 11h16M8 15h.01M16 15h.01"/></symbol>
+    <symbol id="icon-weather" viewBox="0 0 24 24"><path d="M6 16a4 4 0 1 1 .6-8A5.5 5.5 0 0 1 17 9a3.5 3.5 0 1 1 .5 7H6Zm3 3-1 2m5-2-1 2m5-2-1 2"/></symbol>
+    <symbol id="icon-spark" viewBox="0 0 24 24"><path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/></symbol>
+    <symbol id="icon-trace" viewBox="0 0 24 24"><path d="M7 4h14M7 12h14M7 20h14M3 4h.01M3 12h.01M3 20h.01"/></symbol>
+    <symbol id="icon-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="icon-shield" viewBox="0 0 24 24"><path d="M12 22c4-2 8-5 8-10V5l-8-3-8 3v7c0 5 4 8 8 10Zm-4-10 3 3 5-6"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><path d="M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-1 5 5 5"/></symbol>
+    <symbol id="icon-page" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4m-9 4h6m-6 4h6"/></symbol>
+  </svg>
+  <div class="screen">
+    <div class="scene" aria-hidden="true"></div>
+    <header class="site-header wrap">
       <a class="brand" href="/">
-        <span class="radar-icon" aria-hidden="true"></span>
-        <span>Seattle Ferry &amp; Bridge Radar</span>
+        <span class="brand-symbol"><svg class="icon" aria-hidden="true"><use href="#icon-waves"></use></svg></span>
+        <span><strong>Sound Check</strong><small>Puget Sound commute radar</small></span>
       </a>
-      <a class="sources-link" href="#sources">Sources <span aria-hidden="true">↓</span></a>
-    </div>
-  </header>
-
-  <main class="wrap">
-    <section class="hero" aria-labelledby="page-title">
-      <div class="hero-copy">
-        <h1 id="page-title">Know before <span>you go.</span></h1>
-        <p>Live ferry, bridge, road, and transit updates for your Seattle commute.</p>
+      <div class="edition mono">
+        <p id="checked-at" hidden><span id="checked-date"></span><span id="checked-time"></span></p>
+        <span id="demo-mode" class="badge tone-warn" hidden>Demo mode</span>
       </div>
-      <figure class="hero-photo">
-        <img src="/puget-sound-ferry.webp" width="1200" height="900"
-             alt="A Washington State ferry on Puget Sound with the Olympic Mountains behind it">
-      </figure>
-    </section>
+    </header>
 
-    <form id="trip-form" class="trip-form">
-      <label for="trip">Your trip</label>
-      <div class="trip-controls">
-        <input id="trip" name="trip" type="text" maxlength="500" required
-               placeholder="e.g. Bainbridge to downtown Seattle, 7:55 am ferry">
-        <button id="submit" class="button primary" type="submit">Check trip <span aria-hidden="true">→</span></button>
-      </div>
-      <div class="presets" role="group" aria-label="Suggested trips">
-        <button type="button" data-trip="Bainbridge → downtown Seattle 7:55am ferry">Bainbridge → Seattle</button>
-        <button type="button" data-trip="Redmond → South Lake Union via SR 520">Redmond → SLU via SR 520</button>
-        <button type="button" data-trip="West Seattle → downtown Seattle">West Seattle → Downtown</button>
-        <button type="button" data-trip="Fauntleroy → Vashon ferry">Fauntleroy → Vashon</button>
-      </div>
-    </form>
+    <main class="wrap">
+      <section class="hero" aria-labelledby="verdict">
+        <p id="verdict-label" class="hero-status mono" hidden></p>
+        <h1 id="verdict" tabindex="-1">Check your trip.</h1>
+        <p id="trip-copy" class="trip-copy">Live ferry, bridge, road, and transit updates.</p>
+        <a id="top-disruption" class="hero-notice" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#icon-works"></use></svg>
+          <span id="notice-text"></span>
+        </a>
+      </section>
 
-    <section class="brief" aria-labelledby="brief-title">
-      <header class="brief-header">
-        <div class="brief-heading">
-          <h2 id="brief-title">Trip brief</h2>
-          <span id="demo-mode" class="demo-chip" hidden>Demo mode</span>
-        </div>
-        <div class="brief-actions">
-          <span id="last-checked" class="last-checked"></span>
-          <button id="recheck" class="button secondary" type="button" hidden><span aria-hidden="true">↻</span> Recheck</button>
-        </div>
-      </header>
-
-      <p id="ready" class="ready">No trip checked yet.</p>
-      <div id="loading" class="loading" role="status" hidden>
-        <span class="spinner" aria-hidden="true"></span>
-        <span id="loading-step">Reading WSF bulletins…</span>
-      </div>
-      <p id="error" class="error" role="alert" hidden></p>
       <p id="announcement" class="sr-only" role="status"></p>
-
       <div id="results" hidden>
-        <p id="checked-trip" class="checked-trip"></p>
-        <div id="status-banner" class="status-banner">
-          <span id="status-icon" class="status-icon" aria-hidden="true"></span>
-          <div>
-            <p id="status-label" class="status-label"></p>
-            <h3 id="headline"></h3>
-          </div>
-          <ol id="advice"></ol>
-        </div>
-        <p id="monitor" class="monitor"></p>
-        <div class="disruption-groups">
-          <section aria-labelledby="trip-impacts">
-            <h3 id="trip-impacts">Affects your trip</h3>
-            <div class="cards" id="relevant"></div>
-          </section>
-          <section aria-labelledby="other-impacts">
-            <h3 id="other-impacts">Elsewhere in Seattle</h3>
-            <div class="cards" id="elsewhere"></div>
-          </section>
-        </div>
-      </div>
-    </section>
-  </main>
+        <section class="journey frosted" aria-labelledby="journey-title">
+          <header class="journey-header">
+            <h2 id="journey-title" class="mono">Your crossing</h2>
+            <div class="journey-actions">
+              <a href="#trip">Edit trip</a>
+              <button id="recheck" type="button">Recheck</button>
+            </div>
+          </header>
+          <ol id="journey-stops" class="journey-stops" aria-label="Requested route"></ol>
+          <p id="headline" class="crossing-headline"></p>
+          <ul id="advice" class="advice"></ul>
+        </section>
 
-  <footer class="wrap footer" id="sources">
-    <h2>Sources checked</h2>
-    <p id="sources-empty">Source status appears after your first check.</p>
-    <ul id="source-list" class="source-list" hidden></ul>
-    <div class="credits">
-      <p>Powered by <strong>Claude + Tavily</strong> (Search, Extract, Monitor, List)</p>
-      <p><a href="https://commons.wikimedia.org/wiki/File:Ferry_Wenatchee_enroute_to_Bainbridge_Island_WA.jpg">Photo by Tobias Eigen</a> · <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a></p>
-    </div>
-  </footer>
+        <section class="updates" aria-labelledby="updates-title">
+          <h2 id="updates-title">What changed</h2>
+          <p id="monitor" class="monitor" hidden></p>
+          <ul id="updates-list" class="alert-list frosted"></ul>
+        </section>
+
+        <footer class="provenance">
+          <p class="credit">
+            <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
+            <span id="check-credit">Checked live by Claude with Tavily Search + Extract</span>
+          </p>
+          <details id="trace" class="disclosure-panel" hidden>
+            <summary>
+              <span class="summary-label">
+                <svg class="icon" aria-hidden="true"><use href="#icon-trace"></use></svg>
+                <span id="trace-title">How Claude checked</span>
+              </span>
+              <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+            </summary>
+            <ol id="trace-steps" class="timeline"></ol>
+          </details>
+          <details id="sources" class="disclosure-panel" hidden>
+            <summary>
+              <span class="summary-label">
+                <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
+                Sources checked
+              </span>
+              <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+            </summary>
+            <ul id="source-list" class="source-list"></ul>
+          </details>
+        </footer>
+      </div>
+
+      <form id="trip-form" class="trip-form frosted">
+        <label for="trip">Your trip</label>
+        <div class="trip-controls">
+          <input id="trip" name="trip" type="text" maxlength="500" required
+                 placeholder="e.g. Bainbridge to Seattle, 7:55 am ferry">
+          <button id="submit" class="primary" type="submit">Check trip <span aria-hidden="true">→</span></button>
+        </div>
+        <div class="presets" role="group" aria-label="Suggested trips">
+          <button type="button" data-trip="Bainbridge → downtown Seattle, 7:55 am ferry">Bainbridge → Seattle</button>
+          <button type="button" data-trip="Redmond → South Lake Union via SR 520">Redmond → SLU via SR 520</button>
+          <button type="button" data-trip="West Seattle → downtown Seattle">West Seattle → Downtown</button>
+          <button type="button" data-trip="Fauntleroy → Vashon ferry">Fauntleroy → Vashon</button>
+        </div>
+      </form>
+
+      <section id="loading" class="feedback frosted" aria-labelledby="loading-title" hidden>
+        <h2 id="loading-title"><span class="spinner" aria-hidden="true"></span> Checking your trip</h2>
+        <ol id="loading-steps" class="loading-steps"></ol>
+      </section>
+      <div id="error" class="feedback frosted error" hidden>
+        <p id="error-message" role="alert"></p>
+        <button id="retry" type="button">Try again</button>
+      </div>
+    </main>
+
+    <footer class="photo-credit wrap">
+      <a href="https://commons.wikimedia.org/wiki/File:Ferry_Wenatchee_enroute_to_Bainbridge_Island_WA.jpg">Photo by Tobias Eigen</a>
+      · <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>
+    </footer>
+  </div>
 </body>
 </html>
