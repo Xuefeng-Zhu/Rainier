@@ -1,15 +1,19 @@
-# Seattle Ferry & Bridge Radar
+# Sound Check
 
-Seattle Ferry & Bridge Radar checks a Seattle-area trip for ferry, bridge, road, rail, bus, and weather disruptions. Type a trip with a departure time or choose a route preset to get a clear, watch, or disrupted verdict, practical next steps, and source links. Built for Claude Community x Tavily Build Day in Seattle, in the **Ready for Anything** track.
+**Puget Sound commute radar**
+
+Sound Check checks a Seattle-area trip for ferry, bridge, road, rail, bus, and weather disruptions. Type a trip with a departure time or choose a route preset to get a clear, watch, or disrupted verdict, practical next steps, and source links. Built for Claude Community x Tavily Build Day in Seattle, in the **Ready for Anything** track.
 
 ## How it works
 
-- **Tavily Extract** reads Washington State Ferries bulletins, Sound Transit service alerts, King County Metro advisories, and WSDOT news.
-- **Tavily Search** runs week-long road, bridge, and weather searches across regional agencies and local news outlets. The server caches Extract and Search results in memory for 60 seconds per worker.
-- **Monitor** compares fingerprints of extracted pages and sets of Search result URLs. The browser sends its previous snapshot from localStorage. A failed feed keeps its last successful fingerprint. A new badge means the cited source changed since the prior check.
-- **List** uses the [Claude Messages API](https://platform.claude.com/docs/en/api/messages/create) and `claude-sonnet-5-5` to assemble a deduplicated, cited list of disruptions. Results show which incidents affect your trip and which are elsewhere in Seattle. The footer shows which feeds were available.
+Sound Check uses the official Anthropic and Tavily Python SDKs. Claude runs a tool-use loop of up to six turns, starting with the official pages and choosing follow-up searches or extractions based on the trip. The **How Claude checked** timeline shows each call, its arguments, result count, and elapsed time. [Claude tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview) · [Tavily Python SDK](https://docs.tavily.com/sdk/python/reference)
 
-**Demo mode** uses the same live Tavily feeds. It builds a rule-based brief from extracted alert headings and recognizes common ferry route abbreviations. It always uses Watch because it cannot determine a clear route or reliably match a departure time.
+- **Extract** powers `check_official_sources`, which reads Washington State Ferries bulletins, Sound Transit service alerts, King County Metro advisories, and WSDOT news. Claude can use `extract_page` to read a URL returned by an earlier tool.
+- **Search** powers `search_local_news`, which defaults to a week of results from regional agencies and local outlets. The server caches the results of matching Search and Extract calls in memory for 60 seconds per worker.
+- **Monitor** compares fingerprints of extracted pages and sets of URLs for matching searches. The browser sends its previous snapshot from localStorage. A failed feed keeps its last successful fingerprint when rechecked. A new badge means the cited source changed since the prior check.
+- **List** comes from Claude's structured `submit_brief` tool. The app checks citations against the tool results and shows which incidents affect your trip. The footer shows which feeds were available.
+
+**Demo mode** checks the official pages and runs one Tavily search. It builds a rule-based brief from alert headings and search results, recognizing common ferry route abbreviations. It always uses Watch because the rules can only estimate which advisories apply.
 
 ## Run locally
 
@@ -37,7 +41,7 @@ Open [http://localhost:8000](http://localhost:8000). For a live-feed demo withou
 | --- | --- |
 | `TAVILY_API_KEY` | Tavily API key. Leave empty in a sandbox that injects Tavily authorization. |
 | `ANTHROPIC_API_KEY` | Required for Claude brief generation. |
-| `CLAUDE_MODEL` | Optional Claude model override. Defaults to `claude-sonnet-5-5`. |
+| `RADAR_MODEL` | Optional model override, for example `claude-sonnet-5-5`. Defaults to `claude-haiku-5-5`. |
 | `RADAR_FAKE_LLM` | Set to `1` for the labeled demo mode. Defaults to real Claude. |
 
 ### API and tests
@@ -50,14 +54,14 @@ curl http://localhost:8000/api/radar \
   -d '{"trip":"Bainbridge -> downtown Seattle 7:55am ferry"}'
 ```
 
-Send the returned `snapshot` as `prev` on the next request. The response includes `brief`, `sources`, `checked_at`, `snapshot`, `changed`, `first_check`, and `demo_mode`.
+Send the returned `snapshot` as `prev` on the next request. The response includes `brief`, `sources`, `checked_at`, `snapshot`, `changed`, `first_check`, `demo_mode`, and `trace`. Each trace step contains `tool`, `args_summary`, `result_count`, and `ms`.
 
 ```sh
 pip install pytest
 pytest
 ```
 
-The tests mock both provider APIs and exercise caching, partial failures, change detection, Claude JSON parsing, and the FastAPI endpoints.
+The tests mock both SDK clients and exercise tool order, the turn limit, structured submission, citation checks, caching, partial failures, change detection, and the FastAPI endpoints.
 
 ## Deploy to Vercel
 

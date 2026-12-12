@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Check timeline · Sound Check</title>
+  <link rel="stylesheet" href="sound-check.css">
+</head>
+<body class="paper trace">
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><defs><symbol id="brand" viewBox="0 0 24 24"><path d="M3 8c3-3 6-3 9 0s6 3 9 0M3 13c3-3 6-3 9 0s6 3 9 0M3 18c3-3 6-3 9 0s6 3 9 0"/></symbol><symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol><symbol id="ferry" viewBox="0 0 24 24"><path d="M5 12V8h14v4M9 8V4h6v4m-3 2-9 4 2 4m7-8 9 4-2 4M2 20c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2"/></symbol><symbol id="works" viewBox="0 0 24 24"><path d="M3 8h18v8H3zM6 16v4m12-4v4M8 8l-5 7m12-7-6 8m12-7-5 7"/></symbol><symbol id="cancel" viewBox="0 0 24 24"><path d="M8 8h11v4M9 4h6v4M12 10l-9 4 2 4m10-7 6 3-2 4M2 20c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2M3 3l18 18"/></symbol><symbol id="parking" viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm5 14V7h3a3 3 0 0 1 0 6h-3"/></symbol><symbol id="bus" viewBox="0 0 24 24"><path d="M6 18h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2zm0 0v2m12-2v2M4 11h16M8 15h.01M16 15h.01"/></symbol><symbol id="clock" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 6v6l4 2"/></symbol><symbol id="spark" viewBox="0 0 24 24"><path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/></symbol><symbol id="trace" viewBox="0 0 24 24"><path d="M7 4h14M7 12h14M7 20h14M3 4h.01M3 12h.01M3 20h.01"/></symbol><symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-6-6 6 6-6 6"/></symbol><symbol id="shield" viewBox="0 0 24 24"><path d="M12 22c4-2 8-5 8-10V5l-8-3-8 3v7c0 5 4 8 8 10Zm-4-10 3 3 5-6"/></symbol><symbol id="search" viewBox="0 0 24 24"><path d="M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-1 5 5 5"/></symbol><symbol id="page" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4m-9 4h6m-6 4h6"/></symbol></defs></svg>
+<main class="screen">
+  <header class="site-header">
+    <div class="brand">
+      <span class="brand-symbol"><svg class="icon " aria-hidden="true"><use href="#brand"/></svg></span>
+      <div><p class="brand-name">Sound Check</p><span class="brand-subtitle">Puget Sound commute radar</span></div>
+    </div>
+    <p class="edition"><span>SAT, DEC 12</span><span>7:42 AM PST</span></p>
+  </header>
+  <section class="hero" aria-labelledby="trace-title">
+    <p class="eyebrow"><svg class="icon " aria-hidden="true"><use href="#clock"/></svg>7:42 AM CHECK</p>
+    <h1 id="trace-title">The morning<br><em>check.</em></h1>
+    <p class="trip-copy"><b>Bainbridge → Downtown</b><br>7:55 AM sailing · about 35 min<br>Bainbridge Terminal → Ferry → Colman Dock</p>
+  </section>
+  <section class="diff" aria-labelledby="diff-title">
+    <div class="section-title"><h2 id="diff-title">2 changes since last check</h2></div>
+    <ul>
+      <li class="alert tone-warn">
+        <span class="alert-icon"><svg class="icon " aria-hidden="true"><use href="#works"/></svg></span>
+        <h3>Fauntleroy terminal repair work starts Dec 15</h3>
+        <p>WSF</p>
+        <span class="badge">NEW</span>
+      </li>
+      <li class="alert tone-ok">
+        <span class="alert-icon"><svg class="icon " aria-hidden="true"><use href="#ferry"/></svg></span>
+        <h3>Seattle/Bremerton: Chimacum back on schedule</h3>
+        <p>WSF</p>
+        <span class="badge">RESOLVED</span>
+      </li>
+    </ul>
+  </section>
+  <section class="check-panel" aria-label="Source check timeline">
+    <details open>
+      <summary><span class="summary-label"><svg class="icon " aria-hidden="true"><use href="#trace"/></svg>How Claude checked</span><svg class="icon disclosure" aria-hidden="true"><use href="#chevron"/></svg></summary>
+      <ol class="timeline">
+        <li>
+          <span class="timeline-icon"><svg class="icon " aria-hidden="true"><use href="#shield"/></svg></span>
+          <div><div class="step-heading"><code>check_official_sources</code><span class="mono">1.2s</span></div><p>4 pages</p></div>
+        </li>
+        <li>
+          <span class="timeline-icon"><svg class="icon " aria-hidden="true"><use href="#search"/></svg></span>
+          <div><div class="step-heading"><code>search_local_news</code><span class="mono">5 results</span></div><p>“Fauntleroy ferry”</p></div>
+        </li>
+        <li>
+          <span class="timeline-icon"><svg class="icon " aria-hidden="true"><use href="#page"/></svg></span>
+          <div><div class="step-heading"><code>extract_page</code></div><p>WSDOT bulletin</p></div>
+        </li>
+        <li>
+          <span class="timeline-icon"><svg class="icon " aria-hidden="true"><use href="#check"/></svg></span>
+          <div><div class="step-heading"><code>submit_brief</code></div><p>Commute brief ready</p></div>
+        </li>
+      </ol>
+    </details>
+  </section>
+  <div class="check-result">
+    <span class="summary-label"><svg class="icon " aria-hidden="true"><use href="#check"/></svg><strong>Good to go</strong></span><span class="mono">BAINBRIDGE → DOWNTOWN</span>
+  </div>
+  <footer class="provenance">
+    <p class="credit"><svg class="icon " aria-hidden="true"><use href="#spark"/></svg>Checked live by Claude with Tavily Search + Extract</p>
+
+  </footer>
+</main>
+</body>
+</html>

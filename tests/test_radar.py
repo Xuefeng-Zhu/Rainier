@@ -1,7 +1,8 @@
 import importlib
 import json
+from unittest.mock import MagicMock
 
-import httpx
+from anthropic.types import TextBlock, ToolUseBlock
 import pytest
 from fastapi.testclient import TestClient
 
@@ -44,42 +45,53 @@ CLAUDE_BRIEF = {
 }
 
 
+NEWS_URL = "https://wsdot.wa.gov/news/520-closure"
+NEWS_RESULT = {"url": NEWS_URL, "title": "SR 520 bridge closed this weekend",
+               "content": "The bridge is closed from Friday night to Monday morning."}
+
+
 @pytest.fixture(autouse=True)
 def reset_config(monkeypatch):
-    monkeypatch.setattr(core, "_feed_cache", None)
-    for name in ("TAVILY_API_KEY", "ANTHROPIC_API_KEY", "RADAR_FAKE_LLM", "CLAUDE_MODEL"):
+    monkeypatch.setattr(core, "_feed_cache", {})
+    for name in ("TAVILY_API_KEY", "ANTHROPIC_API_KEY", "RADAR_FAKE_LLM", "RADAR_MODEL"):
         monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture
-def stub_http(monkeypatch):
-    calls = []
-    state = {"bulletin": BULLETIN, "extract_status": 200, "search_status": 200,
-             "claude_text": json.dumps(CLAUDE_BRIEF)}
+def sdk(monkeypatch):
+    state = {"bulletin": BULLETIN, "extract_fails": False, "search_fails": False, "news": []}
+    tavily = MagicMock()
+    claude = MagicMock()
+    tavily_client = MagicMock()
+    anthropic_client = MagicMock()
+    tavily_client.return_value.__enter__.return_value = tavily
+    anthropic_client.return_value.__enter__.return_value = claude
 
-    def respond(url, *, json, headers, timeout):
-        calls.append((url, headers, json))
-        request = httpx.Request("POST", url)
-        if url == f"{core.TAVILY}/extract":
-            return httpx.Response(state["extract_status"], request=request, json={
-                "results": [{"url": WSF_URL, "raw_content": state["bulletin"]}],
-                "failed_results": [{"url": core.SOURCES[1]["url"]}],
-            })
-        if url == f"{core.TAVILY}/search":
-            return httpx.Response(state["search_status"], request=request, json={"results": []})
-        assert url == core.ANTHROPIC
-        return httpx.Response(200, request=request, json={
-            "content": [{"type": "text", "text": state["claude_text"]}],
-        })
+    def extract(*, urls, timeout):
+        if state["extract_fails"]:
+            raise core.tavily_errors.TimeoutError(timeout)
+        if urls == [NEWS_URL]:
+            return {"results": [{"url": NEWS_URL, "raw_content": NEWS_RESULT["content"]}]}
+        assert urls == [source["url"] for source in core.SOURCES]
+        return {"results": [{"url": WSF_URL, "raw_content": state["bulletin"]}],
+                "failed_results": [{"url": core.SOURCES[1]["url"]}]}
 
-    monkeypatch.setattr(core.httpx, "post", respond)
-    return calls, state
+    def search(**_):
+        if state["search_fails"]:
+            raise core.tavily_errors.ForbiddenError("Unavailable")
+        return {"results": state["news"]}
+
+    tavily.extract.side_effect = extract
+    tavily.search.side_effect = search
+    monkeypatch.setattr(core, "TavilyClient", tavily_client)
+    monkeypatch.setattr(core.anthropic, "Anthropic", anthropic_client)
+    return state, tavily, claude
 
 
-@pytest.mark.parametrize("opening,closing", [("", ""), ("```json\n", "\n```"), ("```\n", "\n```")])
-def test_parse_claude_json(opening, closing):
-    result = core.parse_claude_json(f"{opening}{json.dumps(CLAUDE_BRIEF)}{closing}")
-    assert result.model_dump() == CLAUDE_BRIEF
+def tool_call(name, args, call_id):
+    response = MagicMock()
+    response.content = [ToolUseBlock(type="tool_use", id=call_id, name=name, input=args)]
+    return response
 
 
 def test_monitor_uses_last_successful_fingerprint():
@@ -92,56 +104,60 @@ def test_monitor_uses_last_successful_fingerprint():
     assert changed == ["wsf"]
 
 
-def test_demo_endpoint_caches_and_reports_monitor_changes(monkeypatch, stub_http):
-    calls, state = stub_http
+def test_demo_endpoint_caches_and_reports_monitor_changes(monkeypatch, sdk):
+    state, tavily, claude = sdk
+    state["news"] = [NEWS_RESULT]
     now = [10]
     monkeypatch.setattr(core, "monotonic", lambda: now[0])
     monkeypatch.setenv("RADAR_FAKE_LLM", "1")
 
     with TestClient(app) as client:
         assert client.get("/api/health").json() == {"ok": True, "demo_mode": True}
-        assert client.get("/").status_code == 200
+        assert "Sound Check" in client.get("/").text
         assert client.post("/api/radar", json={"trip": " "}).status_code == 422
 
         response = client.post("/api/radar", json={"trip": TRIP})
         assert response.status_code == 200
         first = response.json()
-        assert set(first) == {"brief", "checked_at", "snapshot", "changed", "first_check", "demo_mode", "sources"}
+        assert set(first) == {
+            "brief", "checked_at", "snapshot", "changed", "first_check", "demo_mode", "sources", "trace",
+        }
         assert first["first_check"] and first["demo_mode"]
         assert first["checked_at"]
         assert first["changed"] == []
-        relevant, elsewhere = first["brief"]["disruptions"]
+        relevant, elsewhere, news = first["brief"]["disruptions"]
         assert relevant["affects_user"] and relevant["source_url"] == WSF_URL
         assert relevant["source_id"] == "wsf" and not relevant["changed"]
         assert not elsewhere["affects_user"]
-        assert len(calls) == 4
-        assert all(url.startswith(core.TAVILY) and "Authorization" not in headers for url, headers, _ in calls)
-        assert all(payload["time_range"] == "week" and payload["include_domains"]
-                   for url, _, payload in calls if url.endswith("/search"))
-        assert {row["id"]: row["ok"] for row in first["sources"]} == {
-            "wsf": True, "soundtransit": False, "metro": False, "wsdot_news": False,
-            "roads": True, "bridges": True, "weather": True,
-        }
+        assert news["source_url"] == NEWS_URL
+        assert [row["tool"] for row in first["trace"]] == ["check_official_sources", "search_local_news"]
+        assert [row["ok"] for row in first["sources"]] == [True, False, False, False, True]
+        assert tavily.extract.call_count == tavily.search.call_count == 1
+        assert tavily.search.call_args.kwargs["time_range"] == "week"
+        assert tavily.search.call_args.kwargs["include_domains"] == list(core.LOCAL_DOMAINS)
 
         state["bulletin"] = BULLETIN.replace("vessel issue", "crew shortage")
         second = client.post("/api/radar", json={"trip": TRIP, "prev": first["snapshot"]}).json()
         assert not second["first_check"]
         assert second["snapshot"] == first["snapshot"]
         assert second["changed"] == []
-        assert len(calls) == 4
+        assert tavily.extract.call_count == tavily.search.call_count == 1
 
         now[0] += 61
         third = client.post("/api/radar", json={"trip": TRIP, "prev": second["snapshot"]}).json()
         assert third["changed"] == ["wsf"]
         assert third["brief"]["disruptions"][0]["changed"] is True
         assert "crew shortage" in third["brief"]["disruptions"][0]["summary"]
-        assert len(calls) == 8
+        assert tavily.extract.call_count == tavily.search.call_count == 2
+
+    core.TavilyClient.assert_called_with(api_key="tvly-sandbox")
+    claude.messages.create.assert_not_called()
 
 
-def test_extract_failure_preserves_the_previous_hash(monkeypatch, stub_http):
-    _, state = stub_http
+def test_extract_failure_preserves_the_previous_hash(monkeypatch, sdk):
+    state, _, _ = sdk
     monkeypatch.setenv("RADAR_FAKE_LLM", "1")
-    state["extract_status"] = 502
+    state["extract_fails"] = True
     with TestClient(app) as client:
         response = client.post("/api/radar", json={"trip": TRIP, "prev": {"wsf": "old"}})
         assert response.status_code == 200
@@ -151,43 +167,93 @@ def test_extract_failure_preserves_the_previous_hash(monkeypatch, stub_http):
         assert result["sources"][0]["ok"] is False
         assert result["brief"]["status"] == "watch"
 
+        state["search_fails"] = True
+        response = client.post("/api/radar", json={"trip": "A different route"})
+        assert response.status_code == 503
 
-def test_real_endpoint_uses_claude_and_checks_citations(monkeypatch, stub_http):
-    calls, state = stub_http
+
+def test_claude_drives_sdk_tools_and_checks_citations(monkeypatch, sdk):
+    state, tavily, claude = sdk
+    state["news"] = [NEWS_RESULT]
     monkeypatch.setenv("TAVILY_API_KEY", "tavily-test")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
-    state["search_status"] = 502
-    state["claude_text"] = json.dumps({
-        **CLAUDE_BRIEF, "disruptions": [
+    news_item = {**ITEM, "title": NEWS_RESULT["title"], "mode": "bridge", "source_url": NEWS_URL,
+                 "source_id": "untrusted-id"}
+    steps = [
+        tool_call("check_official_sources", {}, "official"),
+        tool_call("search_local_news", {"query": "SR 520 closure", "time_range": "day",
+                                       "include_domains": ["wsdot.wa.gov"]}, "search"),
+        tool_call("extract_page", {"url": NEWS_URL}, "extract"),
+        tool_call("submit_brief", {**CLAUDE_BRIEF, "disruptions": [
             ITEM, {**ITEM, "title": "one sailing cancelled!"},
-            {**ITEM, "title": "Made up", "source_url": "https://example.org"},
-        ],
-    })
+            {**ITEM, "title": "Made up", "source_url": "https://example.org"}, news_item,
+        ]}, "submit"),
+    ]
+    history = []
 
+    def create(**kwargs):
+        history.append({**kwargs, "messages": list(kwargs["messages"])})
+        return steps[len(history) - 1]
+
+    claude.messages.create.side_effect = create
     with TestClient(app) as client:
         response = client.post("/api/radar", json={"trip": TRIP, "prev": {"wsf": "old"}})
     assert response.status_code == 200
     result = response.json()
-    assert result["brief"] == {**CLAUDE_BRIEF, "disruptions": [{**ITEM, "changed": True}]}
+    ferry, news = result["brief"]["disruptions"]
+    assert ferry == {**ITEM, "changed": True}
+    assert news["source_url"] == NEWS_URL and news["source_id"].startswith("news-")
     assert result["changed"] == ["wsf"]
     assert result["demo_mode"] is False
-    assert all(not source["ok"] for source in result["sources"] if source["id"] != "wsf")
+    assert [row["tool"] for row in result["trace"]] == [
+        "check_official_sources", "search_local_news", "extract_page", "submit_brief",
+    ]
+    assert all(row["args_summary"] and row["ms"] >= 0 for row in result["trace"])
+    assert [row["result_count"] for row in result["trace"][:3]] == [1, 1, 1]
+    assert tavily.extract.call_args.kwargs["urls"] == [NEWS_URL]
+    assert tavily.search.call_args.kwargs["query"] == "SR 520 closure"
+    assert tavily.search.call_args.kwargs["time_range"] == "day"
+    assert tavily.search.call_args.kwargs["include_domains"] == ["wsdot.wa.gov"]
+    core.TavilyClient.assert_called_once_with(api_key="tavily-test")
+    assert core.anthropic.Anthropic.call_args.kwargs["api_key"] == "claude-test"
 
-    anth_url, headers, body = calls[-1]
-    assert anth_url == core.ANTHROPIC and headers["x-api-key"] == "claude-test"
-    assert body["model"] == "claude-sonnet-5-5"
-    payload = json.loads(body["messages"][0]["content"])
-    assert payload["user_trip"] == TRIP
+    assert history[0]["model"] == "claude-haiku-5-5"
+    assert history[0]["tool_choice"]["name"] == "check_official_sources"
+    assert json.loads(history[0]["messages"][0]["content"]) == {"user_trip": TRIP}
+    official = history[1]["messages"][-1]["content"][0]
+    assert official["tool_use_id"] == "official"
+    payload = json.loads(official["content"])
     assert payload["changed_since_last_check"] == ["wsf"]
-    assert payload["official_pages"][0]["content"] == BULLETIN.strip()
-    assert "roads" in payload["unavailable_sources"]
-    assert all(headers["Authorization"] == "Bearer tavily-test" for _, headers, _ in calls[:-1])
+    assert payload["pages"][0]["content"] == BULLETIN.strip()
+    assert payload["pages"][1]["ok"] is False
 
 
-def test_missing_claude_key_has_a_useful_error(stub_http):
-    calls, _ = stub_http
+def test_budget_finishes_with_structured_tool_for_model_override(monkeypatch, sdk):
+    _, tavily, claude = sdk
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
+    monkeypatch.setenv("RADAR_MODEL", "claude-sonnet-5-5")
+    steps = [tool_call("check_official_sources", {}, "official")]
+    text_response = MagicMock()
+    text_response.content = [TextBlock(type="text", text=json.dumps(CLAUDE_BRIEF))]
+    for n in range(core.MAX_TOOL_TURNS - 3):
+        steps.append(tool_call("search_local_news", {"query": "Bainbridge ferry"}, f"search-{n}"))
+    steps.extend([text_response, tool_call("submit_brief", CLAUDE_BRIEF, "submit")])
+    claude.messages.create.side_effect = steps
+
+    result = core.radar(TRIP)
+    assert result["brief"]["status"] == "disrupted"
+    assert claude.messages.create.call_count == core.MAX_TOOL_TURNS
+    assert tavily.search.call_count == 1
+    first, *_, last = claude.messages.create.call_args_list
+    assert first.kwargs["model"] == "claude-sonnet-5-5"
+    assert first.kwargs["tool_choice"]["type"] == last.kwargs["tool_choice"]["type"] == "auto"
+    assert [tool["name"] for tool in last.kwargs["tools"]] == ["submit_brief"]
+    assert last.kwargs["tools"][0]["strict"] is True
+
+
+def test_missing_claude_key_has_a_useful_error(sdk):
     with TestClient(app) as client:
         response = client.post("/api/radar", json={"trip": TRIP})
     assert response.status_code == 503
     assert "ANTHROPIC_API_KEY" in response.json()["detail"]
-    assert not calls
+    core.TavilyClient.assert_not_called()

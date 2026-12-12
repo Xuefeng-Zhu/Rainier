@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dusk glass · Sound Check</title>
+  <link rel="stylesheet" href="sound-check.css">
+</head>
+<body class="glass">
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><defs><symbol id="brand" viewBox="0 0 24 24"><path d="M3 8c3-3 6-3 9 0s6 3 9 0M3 13c3-3 6-3 9 0s6 3 9 0M3 18c3-3 6-3 9 0s6 3 9 0"/></symbol><symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol><symbol id="ferry" viewBox="0 0 24 24"><path d="M5 12V8h14v4M9 8V4h6v4m-3 2-9 4 2 4m7-8 9 4-2 4M2 20c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2"/></symbol><symbol id="works" viewBox="0 0 24 24"><path d="M3 8h18v8H3zM6 16v4m12-4v4M8 8l-5 7m12-7-6 8m12-7-5 7"/></symbol><symbol id="cancel" viewBox="0 0 24 24"><path d="M8 8h11v4M9 4h6v4M12 10l-9 4 2 4m10-7 6 3-2 4M2 20c2 0 2-2 5-2s3 2 5 2 2-2 5-2 3 2 5 2M3 3l18 18"/></symbol><symbol id="parking" viewBox="0 0 24 24"><path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm5 14V7h3a3 3 0 0 1 0 6h-3"/></symbol><symbol id="bus" viewBox="0 0 24 24"><path d="M6 18h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2zm0 0v2m12-2v2M4 11h16M8 15h.01M16 15h.01"/></symbol><symbol id="clock" viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 6v6l4 2"/></symbol><symbol id="spark" viewBox="0 0 24 24"><path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/></symbol><symbol id="trace" viewBox="0 0 24 24"><path d="M7 4h14M7 12h14M7 20h14M3 4h.01M3 12h.01M3 20h.01"/></symbol><symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol><symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-6-6 6 6-6 6"/></symbol><symbol id="shield" viewBox="0 0 24 24"><path d="M12 22c4-2 8-5 8-10V5l-8-3-8 3v7c0 5 4 8 8 10Zm-4-10 3 3 5-6"/></symbol><symbol id="search" viewBox="0 0 24 24"><path d="M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0Zm-1 5 5 5"/></symbol><symbol id="page" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4m-9 4h6m-6 4h6"/></symbol></defs></svg>
+<main class="screen">
+  <svg class="scene" viewBox="0 0 430 510" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <linearGradient id="sky" x2="0" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#192736"/><stop offset=".26" stop-color="#354357"/><stop offset=".52" stop-color="#795e6d"/><stop offset=".69" stop-color="#c78175"/><stop offset=".84" stop-color="#edac8d"/><stop offset="1" stop-color="#8e7480"/>
+      </linearGradient>
+      <radialGradient id="light">
+        <stop stop-color="#ffc49c" stop-opacity=".85"/><stop offset="1" stop-color="#eda38c" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="peak" x2="0" y2="1">
+        <stop stop-color="#ffe3b3"/><stop offset=".62" stop-color="#cf8e82"/><stop offset="1" stop-color="#756779"/>
+      </linearGradient>
+      <linearGradient id="water" x2="0" y2="1">
+        <stop stop-color="#4a5365"/><stop offset=".2" stop-color="#263b50"/><stop offset=".6" stop-color="#1c3043"/><stop offset="1" stop-color="#152232" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="shore" x2="1" y2="1">
+        <stop stop-color="#343646"/><stop offset="1" stop-color="#152534"/>
+      </linearGradient>
+      <linearGradient id="wake" x2="1" y2="0"><stop stop-color="#f5d8bf" stop-opacity="0"/><stop offset=".54" stop-color="#ffdbc0" stop-opacity=".45"/><stop offset="1" stop-color="#e8d0b6" stop-opacity="0"/></linearGradient>
+      <filter id="cloud"><feGaussianBlur stdDeviation="4"/></filter>
+      <filter id="grain-sky" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".75" numOctaves="3" stitchTiles="stitch"/></filter>
+      <pattern id="windows" width="7" height="8" patternUnits="userSpaceOnUse"><path d="M2 2h1v2H2zM5 5h1v1H5z" fill="#f7be8d" opacity=".57"/></pattern>
+    </defs>
+    <path d="M0 0h430v321H0z" fill="url(#sky)"/>
+    <ellipse cx="323" cy="246" rx="203" ry="100" fill="url(#light)"/>
+    <g fill="none" filter="url(#cloud)">
+      <path d="M-22 68c52 5 97-4 153-8s86 10 169 6 121 12 153-15M-20 193c110 0 134-11 197-3s140 17 272-12M-8 156c54 0 94-8 156-9s100 19 200 3" stroke="#273747" stroke-width="12" opacity=".25"/>
+      <path d="M44 230c79-9 115-1 163 1s75-7 136-8M246 204c62-5 106-4 202-18M120 251c70-14 100-4 160-8s115-6 156-13" stroke="#ffc59f" stroke-width="4" opacity=".45"/>
+    </g>
+    <path d="M0 311l36-11 30 1 40-8 29 1 33-12 23-4 22-4 22-10 22-23 19-10 14-13 15 1 13 9 14 3 23 17 16 8 19 18 40 10v39H0Z" fill="url(#peak)"/>
+    <path d="m290 218 6 10-15 9-3 10-17 10-13 20-21 10-12 15-31 8 77-16 28-21 9-4-7-11 15-12-2-10 14 1-5-9-9-9zm25 12 4 15 20 10 6 9 23 7 21 13 41 9-31-.8-22-6-14 4-20-11-19-5 3-12-14-11z" fill="#765c75" opacity=".62"/>
+    <path d="m290 220-4 10-17 10-10 2-11 15-10 9 19-7 13-12 9-4 5-8 10-6zm15 0 10 12 18 7 10 13 12 4-12-10-9-10-12-3-8-9z" fill="#ffe2ba" opacity=".75"/>
+    <path d="M0 301l19-2 10 3 29-7 23 5 43-10 31 9 32-6 28 1 32-11 31 4 26 7 23-4 32 6 20-4 51 13v26H0z" fill="#49556a" opacity=".78"/>
+    <path d="M0 315h430v195H0z" fill="url(#water)"/>
+    <g fill="url(#shore)">
+      <path d="M0 320v-28h11v-12h13v18h10v-36h7v-7h11v7h5v39h7v-27h14v21h7v-44h22v56h7v-30h8v-11h6v-7h9v7h6v40h6v-22h13v17h8v-33h18v28h6v-21h13v20h10v-9h8v9h12v-5h12v9h10v-5h8v5h23v7h37v3l-72 1-64 2z"/>
+      <path d="M61 300h4v-53l2-11 2 11v53h4l-3-43 8-3v-3l-6-2-3-5h-4l-3 5-6 2v3l8 3z"/>
+      <path d="M374 318v-16h7v-7h16v4h11v-10h22v31z"/>
+    </g>
+    <g fill="url(#windows)" opacity=".75">
+      <path d="M37 268h17v40H37zM87 256h18v48H87zM67 278h9v23h-9zM124 272h16v33h-16zM172 271h14v29h-14zM196 278h10v24h-10zM410 293h20v20h-20z"/>
+    </g>
+    <g stroke="url(#wake)" fill="none" stroke-linecap="round">
+      <path d="M5 324h157m38 3h210M26 331h145m182 1h61M2 339h76m142 2h203M66 349h312m-90 10h127M9 368h227m-156 9h312M18 397h193m22-9h194" opacity=".65"/>
+      <path d="M102 326c43 0 66 8 117 8s104-12 158-8m-228 6c27 8 80 12 163 3" opacity=".75"/>
+    </g>
+    <g transform="translate(203 281)">
+      <path d="M-11 46h177l-13 9H9l-14-4z" fill="#111f2d"/>
+      <path d="M0 40h163l-7 9H8z" fill="#d9d9c8"/>
+      <path d="M10 32h142l10 8H0z" fill="#e9e4cf"/>
+      <path d="M24 24h113l9 8H15z" fill="#dddbcc"/>
+      <path d="M43 22v-6h74v6M29 24v-6h11v6m81 0v-6h11v6" fill="#d3d2c3"/>
+      <path d="M65 16v-5h14v5m16 0v-5h13v5M81 16V4h1v12" fill="#1c3640"/>
+      <path d="M8 42h146m-131-8h117m-108-8h98" fill="none" stroke="#234846" stroke-width="2"/>
+      <path d="M13 37h139M28 29h106M48 20h65" stroke="#27404a" stroke-width="2.5" stroke-dasharray="4 2.4"/>
+      <path d="M6 45h153" stroke="#437063" stroke-width="2"/>
+      <circle cx="158" cy="38" r="1.35" fill="#fff0bf"/>
+    </g>
+    <path d="M0 0h430v510H0z" opacity=".105" filter="url(#grain-sky)" style="mix-blend-mode:soft-light"/>
+  </svg>
+
+  <header class="site-header">
+    <div class="brand">
+      <span class="brand-symbol"><svg class="icon " aria-hidden="true"><use href="#brand"/></svg></span>
+      <div><p class="brand-name">Sound Check</p><span class="brand-subtitle">Puget Sound commute radar</span></div>
+    </div>
+    <p class="edition"><span>SAT, DEC 12</span><span>7:42 AM PST</span></p>
+  </header>
+  <section class="hero" aria-labelledby="trip-title">
+    <p class="eyebrow hero-status">ON TIME</p>
+    <h1 id="trip-title">Good to go.</h1>
+    <p class="trip-copy">Bainbridge → Downtown <span>· 7:55 AM sailing</span></p>
+    <p class="hero-notice"><svg class="icon " aria-hidden="true"><use href="#works"/></svg>Heads up · Fauntleroy terminal repairs begin Dec 15</p>
+  </section>
+  <section class="journey frosted" aria-label="Your crossing">
+    <div class="journey-header mono"><span>YOUR CROSSING</span><span class="journey-duration"><svg class="icon " aria-hidden="true"><use href="#clock"/></svg> ABOUT 35 MIN</span></div>
+    <ol class="journey-stops">
+      <li><span class="stop-node"></span>Bainbridge Terminal</li>
+      <li><span class="stop-node"></span>Ferry</li>
+      <li><span class="stop-node"></span>Colman Dock</li>
+    </ol>
+  </section>
+  <section class="updates" aria-labelledby="updates-title">
+    <div class="section-title"><h2 id="updates-title">What changed</h2></div>
+    <ul class="alert-list frosted">
+      <li class="alert tone-warn">
+        <span class="alert-icon"><svg class="icon " aria-hidden="true"><use href="#works"/></svg></span>
+        <h3>Fauntleroy terminal repair work starts Dec 15</h3>
+        <p>WSF</p>
+        <span class="badge">NEW</span>
+      </li>
+      <li class="alert tone-cancel">
+        <span class="alert-icon"><svg class="icon " aria-hidden="true"><use href="#cancel"/></svg></span>
+        <h3>Anacortes/San Juans 11:30a round trip cancelled</h3>
+        <p>WSF · Vessel returns with the 2:30p sailing from Friday Harbor.</p>
+        <span class="badge">CANCELLED</span>
+      </li>
+      <li class="alert tone-ok">
+        <span class="alert-icon"><svg class="icon " aria-hidden="true"><use href="#ferry"/></svg></span>
+        <h3>Seattle/Bremerton: Chimacum back on schedule</h3>
+        <p>WSF</p>
+        <span class="badge">RESOLVED</span>
+      </li>
+      <li class="alert tone-warn">
+        <span class="alert-icon"><svg class="icon " aria-hidden="true"><use href="#parking"/></svg></span>
+        <h3>Northgate Garage B3/B4 reduced capacity</h3>
+        <p>Sound Transit · Weekdays 3am–1pm, through Jan 30, 2027.</p>
+        <span class="badge">HEADS UP</span>
+      </li>
+      <li class="alert tone-ok">
+        <span class="alert-icon"><svg class="icon " aria-hidden="true"><use href="#bus"/></svg></span>
+        <h3>No alerts</h3>
+        <p>KC Metro</p>
+        <span class="badge">CLEAR</span>
+      </li>
+    </ul>
+  </section>
+  <footer class="provenance">
+    <p class="credit"><svg class="icon " aria-hidden="true"><use href="#spark"/></svg>Checked live by Claude with Tavily Search + Extract</p>
+    <details class="compact-trace">
+      <summary><span class="summary-label"><svg class="icon " aria-hidden="true"><use href="#trace"/></svg>How Claude checked</span><svg class="icon disclosure" aria-hidden="true"><use href="#chevron"/></svg></summary>
+      <ol class="timeline">
+        <li>
+          <span class="timeline-icon"><svg class="icon " aria-hidden="true"><use href="#shield"/></svg></span>
+          <div><div class="step-heading"><code>check_official_sources</code><span class="mono">1.2s</span></div><p>4 pages</p></div>
+        </li>
+        <li>
+          <span class="timeline-icon"><svg class="icon " aria-hidden="true"><use href="#search"/></svg></span>
+          <div><div class="step-heading"><code>search_local_news</code><span class="mono">5 results</span></div><p>“Fauntleroy ferry”</p></div>
+        </li>
+        <li>
+          <span class="timeline-icon"><svg class="icon " aria-hidden="true"><use href="#page"/></svg></span>
+          <div><div class="step-heading"><code>extract_page</code></div><p>WSDOT bulletin</p></div>
+        </li>
+        <li>
+          <span class="timeline-icon"><svg class="icon " aria-hidden="true"><use href="#check"/></svg></span>
+          <div><div class="step-heading"><code>submit_brief</code></div><p>Commute brief ready</p></div>
+        </li>
+      </ol>
+    </details>
+  </footer>
+</main>
+</body>
+</html>

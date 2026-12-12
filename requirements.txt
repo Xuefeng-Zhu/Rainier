@@ -1,3 +1,6 @@
+anthropic>=0.80
 fastapi
 httpx
+requests
+tavily-python>=0.8.5
 uvicorn

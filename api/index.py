@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from api.radar import RadarError, demo_mode, radar
 
-app = FastAPI(title="Seattle Ferry & Bridge Radar")
+app = FastAPI(title="Sound Check", description="Puget Sound commute radar")
 
 
 class RadarRequest(BaseModel):
