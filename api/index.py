@@ -4,7 +4,11 @@ import os
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException
+import threading
+import time
+from collections import defaultdict, deque
+
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
@@ -13,6 +17,43 @@ from api.brief_ui import stream_brief_ui
 from api.radar import Brief, RadarError, demo_mode, radar
 
 app = FastAPI(title="Sound Check", description="Puget Sound commute radar")
+
+
+# Best-effort per-IP rate limit. Each serverless instance keeps its own
+# counters, so this stops casual abuse; set a spend cap on the API keys too.
+RATE_LIMITS = (
+    (60, int(os.environ.get("RATE_LIMIT_PER_MINUTE", "5"))),
+    (3600, int(os.environ.get("RATE_LIMIT_PER_HOUR", "30"))),
+)
+_hits: dict[str, deque] = defaultdict(deque)
+_hits_lock = threading.Lock()
+
+
+def client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def rate_limit(request: Request) -> None:
+    if os.environ.get("RATE_LIMIT_DISABLED") == "1":
+        return
+    now = time.monotonic()
+    longest = max(window for window, _ in RATE_LIMITS)
+    with _hits_lock:
+        hits = _hits[client_ip(request)]
+        while hits and now - hits[0] > longest:
+            hits.popleft()
+        for window, limit in RATE_LIMITS:
+            recent = sum(1 for t in hits if now - t <= window)
+            if recent >= limit:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many checks from this connection. Please wait a minute and try again.",
+                    headers={"Retry-After": str(window if window <= 60 else 300)},
+                )
+        hits.append(now)
 
 
 class RadarRequest(BaseModel):
@@ -29,7 +70,7 @@ def health() -> dict:
     return {"ok": True, "demo_mode": demo_mode()}
 
 
-@app.post("/api/radar")
+@app.post("/api/radar", dependencies=[Depends(rate_limit)])
 def check_trip(request: RadarRequest) -> dict:
     try:
         return radar(request.trip, request.prev)
@@ -37,7 +78,7 @@ def check_trip(request: RadarRequest) -> dict:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
-@app.post("/api/brief-ui")
+@app.post("/api/brief-ui", dependencies=[Depends(rate_limit)])
 async def brief_ui(request: BriefUIRequest) -> StreamingResponse:
     key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not demo_mode() and not key:

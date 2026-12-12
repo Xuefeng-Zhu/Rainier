@@ -9,6 +9,11 @@ from fastapi.testclient import TestClient
 from api.index import app
 
 core = importlib.import_module("api.radar")
+
+
+@pytest.fixture(autouse=True)
+def _no_rate_limit(monkeypatch):
+    monkeypatch.setenv("RATE_LIMIT_DISABLED", "1")
 WSF_URL = core.SOURCES[0]["url"]
 TRIP = "Bainbridge → downtown Seattle 7:55am ferry"
 BULLETIN = """## Travel Alert Bulletins
@@ -293,3 +298,18 @@ def test_brief_ui_streams_demo_components_from_the_radar_result(monkeypatch):
     assert "List(" in steps and CLAUDE_BRIEF["advice"][0] in steps
     assert "Callout(" in alert and ITEM["summary"] in alert
     assert "Link(" in link and WSF_URL in link
+
+
+def test_rate_limit_returns_429(monkeypatch):
+    from fastapi.testclient import TestClient
+    import api.index as index
+
+    monkeypatch.delenv("RATE_LIMIT_DISABLED", raising=False)
+    monkeypatch.setattr(index, "RATE_LIMITS", ((60, 2), (3600, 30)))
+    index._hits.clear()
+    client = TestClient(index.app)
+    headers = {"x-forwarded-for": "203.0.113.9"}
+    codes = [client.post("/api/radar", json={"trip": ""}, headers=headers).status_code for _ in range(3)]
+    index._hits.clear()
+    assert 429 not in codes[:2]
+    assert codes[2] == 429
