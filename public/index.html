@@ -120,46 +120,8 @@
 
       <div id="trip-output" class="wrap">
         <p id="announcement" class="sr-only" role="status"></p>
-        <div id="loading" class="feedback checking-panel frosted" hidden>
-          <div class="sailing-visual">
-          <svg class="sailing-scene" viewBox="0 0 460 152" fill="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="sailing-sky" x2="0" y2="1">
-                <stop stop-color="var(--palette-glass)"/>
-                <stop offset="1" stop-color="var(--route-light)"/>
-              </linearGradient>
-            </defs>
-            <path d="M0 0h460v95H0z" fill="url(#sailing-sky)"/>
-            <path d="m0 79 36-15 23 3 40-38 15 10 20-19 35 34 21 6 22 16 34-12 34 11 26-17 30 10 24-9 35 14 30-10 35 9v26H0Z" fill="var(--palette-panel)" opacity=".86"/>
-            <path d="m78 50 21-21 15 10 20-19 30 29-21-10-9-11-7 13-12 6-16-10-8 11Z" fill="var(--ink)" opacity=".65"/>
-            <path d="m0 87 26-9 34 6 26 3 33 1 50-2 46 4 60-6 32 3 45-8 25 2 40-6 43 5v24H0Z" fill="var(--palette-land)"/>
-            <g class="sailing-clouds" fill="var(--ink)">
-              <path d="M-13 27h86a10 10 0 0 0-10-8h-8C51 8 34 6 26 17a15 15 0 0 0-16 3H-3a10 10 0 0 0-10 7Zm239 2h110a10 10 0 0 0-10-8h-12c-7-15-30-15-38-2-9-4-18-1-22 4h-17c-5 0-9 3-11 6Z" opacity=".65"/>
-              <path d="M195 47h64m95-33h70M8 50h36" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" opacity=".35"/>
-            </g>
-            <path class="sailing-rain" d="m271 34-5 9m16-8-6 10m17-10-5 9m17-10-6 10m17-10-5 9m15-9-6 10m-38 7-5 9m20-10-5 9m18-10-6 10" stroke="var(--ink)" stroke-linecap="round" opacity=".45"/>
-            <path d="M0 91h460v61H0z" fill="var(--palette-water)"/>
-            <path class="sailing-swell" d="M-40 102q25-9 50 0t50 0 50 0 50 0 50 0 50 0 50 0 50 0 50 0 50 0 50 0v50H-40Z" fill="var(--palette-raised)"/>
-            <path class="sailing-chop" d="M-50 144q25-12 50 0t50 0 50 0 50 0 50 0 50 0 50 0 50 0 50 0 50 0 50 0v20H-50Z" fill="var(--surface)" stroke="var(--accent)" stroke-opacity=".4"/>
-            <path class="sailing-ripples" d="M9 130h29m18-22h35m59 14h29m45 9h23m37-18h33m36 15h28" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" opacity=".55"/>
-            <g id="sailing-ferry">
-              <path class="sailing-wake" d="M18 112c-14 5-35 4-61 7m70-1c-12 6-27 6-48 7" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" opacity=".7"/>
-              <g class="sailing-bob">
-                <path d="M55 64h13l-2 13H56Z" fill="var(--palette-land)" stroke="var(--surface)"/>
-                <path d="M55 64h13v3H55z" fill="var(--surface)"/>
-                <path d="m25 86 9-12h51l9 12 8 2 6 15H15l5-14Z" fill="var(--ink)" stroke="var(--surface)" stroke-width="1.3" stroke-linejoin="round"/>
-                <path d="M26 85h68l-3-4H30Zm-7 8h84l-2-4H21Z" fill="var(--palette-land)"/>
-                <path d="M36 77h7m4 0h7m4 0h7m4 0h7m4 0h4M25 96h8m5 0h8m5 0h8m5 0h8m5 0h8m5 0h8" stroke="var(--palette-water)" stroke-width="2.5"/>
-                <path d="M4 102h111l-9 11-10 4H20l-9-4Z" fill="var(--ink)" stroke="var(--surface)" stroke-width="1.3" stroke-linejoin="round"/>
-                <path d="M8 106h104l-4 5H12Z" fill="var(--palette-land)"/>
-                <path d="M46 102h29" stroke="var(--route-light)" stroke-width="2"/>
-              </g>
-            </g>
-            <path d="M414 108h46v5h-46zm5 5h5v22h-5zm28 0h5v20h-5z" fill="var(--surface)"/>
-            <path d="M413 107h47m-39-3V91m18 13V91m17 13V91m-35 3h39" stroke="var(--route-light)" stroke-width="2" stroke-linecap="round"/>
-            <path d="M435 106V80h17v26" fill="var(--palette-land)" stroke="var(--surface)" stroke-width="2"/>
-            <path d="M432 80h23l-6-7h-11Zm7 7h9v7h-9z" fill="var(--route-light)"/>
-          </svg>
+        <div id="loading" class="checking-panel" hidden>
+          <div class="ferry-visual" id="sailing-ferry">
             <div class="signal-scope">
               <div class="signal-icons">
                 <span id="signal-tavily" class="signal-icon" role="img" aria-label="Tavily" title="Tavily" hidden>

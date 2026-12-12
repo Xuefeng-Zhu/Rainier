@@ -22,7 +22,7 @@ const verdict = $("verdict");
 const verdictCard = verdict.closest(".verdict-card");
 const tripOutput = $("trip-output");
 const loading = $("loading");
-const ferry = $("sailing-ferry");
+const ferryVisual = $("sailing-ferry");
 const departureBoard = $("departure-board");
 const generativeProgram = $("generative-program");
 const generativeAnnouncement = $("generative-announcement");
@@ -621,22 +621,6 @@ function renderDepartures(brief, trip, scenario, live) {
   if (clicks) sounds.flips(clicks);
 }
 
-async function dockFerry() {
-  const from = getComputedStyle(ferry).transform;
-  const styles = getComputedStyle(loading);
-  const duration = parseFloat(styles.getPropertyValue("--docking-duration"));
-  const easing = styles.getPropertyValue("--ease-out").trim();
-  loading.classList.add("checking-docking");
-  const docking = ferry.animate([{ transform: from }, { transform: "translateX(298px)" }],
-    { duration, easing, fill: "forwards" });
-  await docking.finished;
-  sounds.dock();
-  loading.classList.add("checking-complete");
-  await Promise.allSettled(loading.getAnimations().map((animation) => animation.finished));
-  loading.hidden = true;
-  docking.cancel();
-}
-
 function scenarioAdvice(brief, offset, scenario) {
   if (!offset) return { headline: brief.headline, steps: brief.advice };
   const headline = {
@@ -765,11 +749,16 @@ async function checkTrip(trip, sample = false) {
   $("checked-at").hidden = true;
   departureBoard.hidden = true;
   const started = performance.now();
-  loading.classList.remove("checking-docking", "checking-complete");
+  loading.classList.remove("checking-complete");
   $("announcement").textContent = "Checking your trip.";
   $("checking-time").textContent = "0 s elapsed";
   signals.reset(sample, !$("demo-mode").hidden);
   loading.hidden = false;
+  let scene;
+  let awaitingScene = true;
+  import("./ferry-3d.js").then(({ createFerryScene }) => {
+    if (awaitingScene) scene = createFerryScene(ferryVisual, reducedMotion);
+  }).catch(() => { /* The loading card shows its CSS fallback. */ });
   tripOutput.scrollIntoView({ behavior: scrollBehavior() });
   const progressTimer = setInterval(() => {
     $("checking-time").textContent = `${Math.floor((performance.now() - started) / 1000)} s elapsed`;
@@ -786,7 +775,12 @@ async function checkTrip(trip, sample = false) {
     const result = await readTripResponse(response, (step) => signals.record(step));
     if (!sample) signals.complete(result.demo_mode);
     const transfers = signals.takeTransfers();
-    await dockFerry();
+    awaitingScene = false;
+    await scene?.dock();
+    sounds.dock();
+    loading.classList.add("checking-complete");
+    await Promise.allSettled(loading.getAnimations().map((animation) => animation.finished));
+    loading.hidden = true;
     const targets = renderBrief(result, trip);
     if (!sample) saveSnapshot(result.snapshot);
     receivedBrief = true;
@@ -811,6 +805,8 @@ async function checkTrip(trip, sample = false) {
     $("error").focus({ preventScroll: true });
     tripOutput.scrollIntoView({ behavior: scrollBehavior() });
   } finally {
+    awaitingScene = false;
+    scene?.dispose();
     clearInterval(progressTimer);
     controls.forEach((control) => { control.disabled = false; });
     checking = false;

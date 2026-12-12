@@ -24,7 +24,7 @@ def webkit():
 
 
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
-def test_mobile_sailing_and_departure_board(webkit, motion):
+def test_mobile_loading_fallback_and_departure_board(webkit, motion):
     page = webkit.new_page(
         viewport={"width": 390, "height": 740}, is_mobile=True, has_touch=True,
         reduced_motion=motion,
@@ -35,6 +35,7 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
     ))
     page.route(f"{ORIGIN}/api/health", lambda route: route.fulfill(json={"ok": True}))
     page.route(f"{ORIGIN}/api/radar", lambda route: pending.append(route))
+    page.route("https://esm.sh/three@0.170.0", lambda route: route.abort())
     response = {
         "checked_at": "7:30 AM PT",
         "brief": {
@@ -82,27 +83,29 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
         assert page.evaluate("document.documentElement.scrollWidth") == 390
         page.locator("#trip").fill("Bainbridge to Seattle, 7:55 am")
         page.locator("#submit").click()
-        playwright.expect(page.locator(".sailing-scene")).to_be_visible()
+        ferry = page.locator("#sailing-ferry")
+        playwright.expect(ferry).to_be_visible()
+        assert ferry.evaluate("el => getComputedStyle(el, '::before').animationName") == (
+            "none" if motion == "reduce" else "checking-shimmer"
+        )
+        playwright.expect(page.locator("#signal-status")).to_be_visible()
         playwright.expect(page.locator("#departure-board")).to_be_hidden()
-        page.evaluate("""() => {
-            const ferry = document.querySelector('#sailing-ferry');
-            const loading = document.querySelector('#loading');
-            window.ferryX = () => new DOMMatrix(getComputedStyle(ferry).transform).m41;
-            window.startX = ferryX();
-            window.dockPhases = [];
-            new MutationObserver(() => {
-                if (!loading.hidden) dockPhases.push(
-                    [loading.classList.contains('checking-complete'), ferryX()]
-                );
-            }).observe(loading, { attributeFilter: ['class'] });
-        }""")
-        page.wait_for_function("ferryX() > startX + 4")
         page.wait_for_function("document.querySelector('#checking-time').textContent !== '0 s elapsed'")
         assert page.evaluate("document.documentElement.scrollWidth") == 390
         progress = {
             "tool": "tavily.extract", "context": "Bainbridge ferry bulletin",
             "sources": [{"source_id": "wsf", "url": "https://wsdot.wa.gov", "title": "Ferry bulletin"}],
         }
+        page.evaluate("""() => {
+            window.sourceTransfers = 0;
+            new MutationObserver(records => {
+                for (const record of records) {
+                    for (const node of record.addedNodes) {
+                        if (node.classList?.contains('signal-transfer')) sourceTransfers++;
+                    }
+                }
+            }).observe(document.body, { childList: true });
+        }""")
         pending.pop().fulfill(
             content_type="text/event-stream",
             body=f"event: progress\ndata: {json.dumps(progress)}\n\nevent: result\ndata: {json.dumps(response)}\n\n",
@@ -120,12 +123,10 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
             return opacity > 0 && opacity < 1 && !!document.querySelector('[data-scene="overcast"]');
         }""")
         playwright.expect(page.locator("#loading")).to_be_hidden()
+        playwright.expect(page.locator(".signal-trace")).to_be_hidden()
         playwright.expect(page.locator("#signal-log li")).to_contain_text("tavily.extract")
         playwright.expect(page.locator("#source-list a")).to_have_attribute("href", "https://wsdot.wa.gov/")
-        playwright.expect(page.locator(".signal-transfer")).to_have_count(1)
-        phases = page.evaluate("dockPhases")
-        assert phases[0][0] is False
-        assert phases[-1][0] is True and phases[-1][1] == pytest.approx(298)
+        assert page.evaluate("sourceTransfers") == 1
         assert board.locator("li .sr-only").all_text_contents() == ["Bainbridge", "Seattle", "Kingston–Edmonds"]
         assert board.locator(".departure-status").all_text_contents() == ["CANCELED", "DELAYED", "PLAN B"]
         first, second = board.locator(".departure-tile > span").evaluate_all("""flaps =>
