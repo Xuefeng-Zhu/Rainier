@@ -21,6 +21,7 @@ from tavily import TavilyClient, errors as tavily_errors
 
 DEFAULT_MODEL = "claude-haiku-5-5"
 MAX_TOOL_TURNS = 6
+CLAUDE_BUDGET_SECONDS = 45  # after this, only submit_brief is offered so the request fits the function limit
 TAVILY_TIMEOUT = 15
 logger = logging.getLogger(__name__)
 TAVILY_FAILURES = (
@@ -277,6 +278,7 @@ def ask_claude(trip: str, check: TripCheck, key: str) -> Brief:
     model = os.environ.get("RADAR_MODEL") or DEFAULT_MODEL
     today = datetime.now(PT).strftime("%A %B %d, %Y %I:%M %p PT")
     messages = [{"role": "user", "content": json.dumps({"user_trip": trip})}]
+    began = monotonic()
     handlers = {"check_official_sources": check.check_official_sources,
                 "search_local_news": check.search_local_news, "extract_page": check.extract_page}
     try:
@@ -284,7 +286,7 @@ def ask_claude(trip: str, check: TripCheck, key: str) -> Brief:
             for turn in range(MAX_TOOL_TURNS):
                 if turn == 0:
                     tools = [OFFICIAL_TOOL]
-                elif turn == MAX_TOOL_TURNS - 1:
+                elif turn == MAX_TOOL_TURNS - 1 or monotonic() - began > CLAUDE_BUDGET_SECONDS:
                     tools = [SUBMIT_TOOL]
                 else:
                     tools = [SEARCH_TOOL, EXTRACT_TOOL, SUBMIT_TOOL]

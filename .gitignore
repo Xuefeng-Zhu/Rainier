@@ -1,6 +1,7 @@
 .env
-__pycache__/
-.venv/
 .pytest_cache/
+.venv/
 .vercel/
 PROMPT*.md
+REVIEW_PROMPT.md
+__pycache__/

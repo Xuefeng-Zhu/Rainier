@@ -251,6 +251,18 @@ def test_budget_finishes_with_structured_tool_for_model_override(monkeypatch, sd
     assert last.kwargs["tools"][0]["strict"] is True
 
 
+def test_time_budget_forces_submission(monkeypatch, sdk):
+    _, _, claude = sdk
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
+    monkeypatch.setattr(core, "CLAUDE_BUDGET_SECONDS", -1)
+    claude.messages.create.side_effect = [
+        tool_call("check_official_sources", {}, "official"),
+        tool_call("submit_brief", CLAUDE_BRIEF, "submit"),
+    ]
+    assert core.radar(TRIP)["brief"]["status"] == "disrupted"
+    assert [t["name"] for t in claude.messages.create.call_args_list[1].kwargs["tools"]] == ["submit_brief"]
+
+
 def test_missing_claude_key_has_a_useful_error(sdk):
     with TestClient(app) as client:
         response = client.post("/api/radar", json={"trip": TRIP})
