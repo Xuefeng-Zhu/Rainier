@@ -80,6 +80,12 @@ def test_nws_selects_departure_hour_and_grid_gust_and_caches_http(monkeypatch):
         ("Wind Advisory", "moderate", ALERT_URL),
     ]
     assert all(feed["ok"] for feed in latest.feeds)
+    bainbridge_hours = [row for row in latest.hourly if row["label"] == "Bainbridge"]
+    assert [(row["time"], row["end_time"], row["temp_f"]) for row in bainbridge_hours] == [
+        ("2026-12-12T06:00:00-08:00", "2026-12-12T07:00:00-08:00", 39),
+        ("2026-12-12T07:00:00-08:00", "2026-12-12T08:00:00-08:00", 46),
+        ("2026-12-12T08:00:00-08:00", "2026-12-12T09:00:00-08:00", 50),
+    ]
     call_count = mocked.call_count
     now[0] += 599
     repeated = weather.check_weather(TRIP, NOW)

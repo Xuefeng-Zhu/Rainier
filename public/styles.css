@@ -1162,3 +1162,117 @@ main:has(#results:not([hidden])) .presets button { flex: none; white-space: nowr
 }
 @keyframes marker-drop { from { opacity: 0; transform: scale(.4); } }
 @keyframes marker-ping { 0% { opacity: .52; transform: scale(1); } 70%, 100% { opacity: 0; transform: scale(2); } }
+
+#sound-toggle {
+  flex: none;
+  min-height: 38px;
+  padding: 5px 8px;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  color: var(--muted);
+  background: var(--palette-control);
+}
+#sound-toggle[aria-pressed="true"] { color: var(--accent); }
+.edition { margin-inline-start: auto; }
+.site-header .brand, .edition { min-width: 0; }
+@media (max-width: 480px) {
+  .site-header .brand { gap: 8px; }
+  .site-header .brand strong { font-size: 1.35rem; white-space: nowrap; }
+  .site-header .edition .badge { white-space: normal; }
+}
+
+.verdict-heading { display: flex; align-items: center; gap: 12px; }
+.verdict-heading h1 { min-width: 0; transition: color .25s ease; }
+#status-ring {
+  width: clamp(32px, 11vw, 58px);
+  flex: none;
+  fill: none;
+  stroke-width: 3px;
+  margin-bottom: 8px;
+}
+#status-ring circle:first-child { stroke: var(--rule); }
+#status-ring circle:last-child {
+  stroke: var(--marker);
+  stroke-dasharray: var(--ring-fill, 100) 100;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: center;
+  transition: stroke .25s ease, stroke-dasharray .32s var(--ease-out);
+}
+.what-if { padding: 15px 17px; margin-bottom: 12px; }
+.what-if-heading, .departure-offsets { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.what-if h2 { color: var(--muted); font-size: .92rem; }
+#departure-time { color: var(--ink); font-size: clamp(1.3rem, 5vw, 1.75rem); font-weight: 700; }
+#verdict-chip { transition: color .25s ease, background-color .25s ease; }
+.departure-slider {
+  --thumb: 20px;
+  position: relative;
+  display: grid;
+  align-items: center;
+}
+.departure-slider::before {
+  content: "";
+  grid-area: 1 / 1;
+  margin-inline: calc(var(--thumb) / 2);
+  height: 5px;
+  border-radius: 4px;
+  background: var(--palette-raised);
+  outline: 1px solid var(--rule);
+}
+#departure-offset {
+  appearance: none;
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  height: 42px;
+  margin: 0;
+  background: transparent;
+  z-index: 1;
+  cursor: ew-resize;
+}
+#departure-offset::-webkit-slider-thumb {
+  appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  background: var(--accent);
+}
+#departure-offset::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 50%;
+  border: 2px solid var(--surface);
+  background: var(--accent);
+}
+#best-marker {
+  position: absolute;
+  pointer-events: none;
+  top: 50%;
+  left: calc((100% - var(--thumb)) * var(--best-position, 0) + var(--thumb) / 2);
+  z-index: 0;
+  width: 8px;
+  height: 8px;
+  border: 1px solid var(--surface);
+  background: var(--route-light);
+  transform: translate(-50%, 3px) rotate(45deg);
+}
+.departure-offsets { color: var(--muted); }
+#best-time { margin-top: 9px; color: var(--route-light); font-size: .86rem; }
+#best-time strong { margin-inline-start: 5px; }
+#what-if-note { margin-top: 3px; color: var(--muted); font-size: .8rem; }
+.plan-b { position: relative; transition: border-color .25s ease, box-shadow .25s ease; }
+.plan-b[data-recommended] { border-color: var(--warn); box-shadow: inset 3px 0 var(--warn), 0 9px 24px #0005; }
+#plan-b-recommended { position: absolute; top: 12px; right: 13px; }
+.departure-status[data-recommended] { --marker: var(--warn); }
+.departure-status { transition: color .25s ease, background-color .25s ease; }
+.departure-status[data-flipping] { animation: status-flap .24s var(--ease-out) both; }
+@keyframes status-flap {
+  from { opacity: .4; transform: perspective(150px) rotateX(-55deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .departure-status[data-flipping] { animation: status-fade .18s ease both; }
+  #status-ring circle:last-child, .verdict-heading h1, .plan-b { transition: none; }
+}
+@keyframes status-fade { from { opacity: .5; } }

@@ -23,7 +23,7 @@ from tavily import TavilyClient, errors as tavily_errors
 
 from api.weather import (
     DEMO_DEPARTURE, DEMO_WIND_TITLE, HAZARD_DOMAINS, Hazard, WeatherCheck, WeatherPoint,
-    check_weather, demo_weather, departure_is_night, departure_time, official_url, trip_points,
+    check_weather, demo_weather, departure_daylight, departure_is_night, departure_time, official_url, trip_points,
 )
 
 DEFAULT_MODEL = "claude-haiku-5-5"
@@ -90,6 +90,9 @@ class Disruption(BaseModel):
     alternative: str | None
     source_url: str
     source_id: str
+    starts_at: AwareDatetime | None = None
+    ends_at: AwareDatetime | None = None
+    on_route: bool | None = None
 
 
 class PlanB(BaseModel):
@@ -240,6 +243,11 @@ Check live sources for the user's trip and departure, then use submit_brief to g
   the connection in its reason or steps and cite both the event and the travel option.
 - Drop resolved, stale, and out-of-region items. Today is {today}. Use Pacific time.
 - Mark affects_user only when the incident plausibly overlaps the route and time.
+- Include confirmed on-route incidents overlapping the period from two hours before to four hours
+  after departure, even if they miss the requested time. Set on_route when the incident affects the
+  route regardless of time, and give starts_at and ends_at as offset ISO timestamps when the source
+  confirms those bounds. Leave unknown bounds null. For a single canceled sailing, give the
+  scheduled clock time in when and leave ends_at null.
 - Use one disruption per incident, even when agencies and news outlets give it different headlines.
   Combine details about the same closure and time window into one entry with the best citation.
   Prefer official sources and put trip impacts first.
@@ -702,8 +710,14 @@ DEMO_LINK_ALTERNATIVE = PlanB(
 DEMO_TRIP = "Bainbridge → downtown Seattle, 7:55 am ferry"
 
 
-def demo_event(trip: str) -> Event:
-    departure = departure_time(trip, datetime.now(PT))
+def daylight_windows(trip: str, departure: datetime) -> list[list[str]]:
+    local = departure.astimezone(PT)
+    days = sorted({(local - timedelta(hours=2)).date(), local.date(), (local + timedelta(hours=4)).date()})
+    return [[time.isoformat() for time in hours] for day in days
+            if (hours := departure_daylight(trip, day)) is not None]
+
+
+def demo_event(departure: datetime) -> Event:
     start = departure.replace(hour=19, minute=0)
     end = start + timedelta(hours=2, minutes=30)
     overlaps = end - timedelta(minutes=45) <= departure <= end + timedelta(hours=1)
@@ -733,13 +747,21 @@ def demo_disruption() -> dict:
         plan_b=DEMO_ALTERNATIVES["sea/bi"],
         weather=weather,
         hazards=hazards,
-        events=[demo_event(DEMO_TRIP)],
+        events=[demo_event(DEMO_DEPARTURE)],
     )
     return {
         "checked_at": "7:30 AM PT, Simulated check",
         "brief": {
             **brief.model_dump(mode="json"),
             "departure_is_night": departure_is_night(DEMO_TRIP, DEMO_DEPARTURE),
+            "daylight": daylight_windows(DEMO_TRIP, DEMO_DEPARTURE),
+            "departure": DEMO_DEPARTURE.isoformat(),
+            "checked_time": DEMO_DEPARTURE.replace(minute=30).isoformat(),
+            "weather_hourly": [
+                row.model_dump(mode="json")
+                for offset in range(-2, 5)
+                for row in demo_weather(DEMO_TRIP, windy=False, at=DEMO_DEPARTURE + timedelta(hours=offset))[0]
+            ],
         },
         "snapshot": {},
         "changed": [],
@@ -791,7 +813,7 @@ def fake_plan_b(route_text: str) -> PlanB | None:
     )
 
 
-def fake_brief(trip: str, sources: list[dict], news: dict) -> Brief:
+def fake_brief(trip: str, sources: list[dict], news: dict, departure: datetime) -> Brief:
     disruptions = []
     route_text = trip.casefold()
     for source in sources:
@@ -843,7 +865,7 @@ def fake_brief(trip: str, sources: list[dict], news: dict) -> Brief:
         ))
     impacts = [item for item in disruptions if item.affects_user]
     wind_cancellation = next((item for item in impacts if item.title == DEMO_WIND_TITLE), None)
-    weather, hazards = demo_weather(trip, wind_cancellation is not None)
+    weather, hazards = demo_weather(trip, wind_cancellation is not None, at=departure)
     if wind_cancellation:
         wind_cancellation.severity = "major"
         plan = DEMO_ALTERNATIVES["sea/bi"]
@@ -918,7 +940,7 @@ def cited_disruptions(brief: Brief, citations: dict[str, list[str]], changed: li
         titles.add(title)
         source_id = disruption.source_id if disruption.source_id in ids else ids[0]
         disruptions.append({
-            **disruption.model_dump(),
+            **disruption.model_dump(mode="json", exclude_defaults=True),
             "source_id": source_id,
             "changed": source_id in changed,
         })
@@ -977,6 +999,7 @@ def radar(
     tkey = os.environ.get("TAVILY_API_KEY") or "tvly-sandbox"
     akey = os.environ.get("ANTHROPIC_API_KEY", "")
     is_demo = demo_mode()
+    requested_at = datetime.now(PT)
     if not is_demo and not akey:
         raise RadarError(503, "Claude requires an Anthropic API key. Set ANTHROPIC_API_KEY or enable demo mode.")
 
@@ -985,12 +1008,13 @@ def radar(
     with provider as client:
         check = TripCheck(client, cache_key, prev or {}, progress, simulated=is_demo)
         if is_demo:
+            departure = departure_time(trip, requested_at)
             official = check.check_official_sources()
             news = check.search_local_news(f"Puget Sound travel closures and delays {trip[:330]}")
-            brief = fake_brief(trip, official["pages"], news)
+            brief = fake_brief(trip, official["pages"], news, departure)
             if any(point.label in {"Downtown Seattle", "Pioneer Square", "South Lake Union", "Westlake"}
                    for point in trip_points(trip)):
-                event = demo_event(trip)
+                event = demo_event(departure)
                 brief.events = [event]
                 if event.impact == "high":
                     if brief.status == "clear":
@@ -1011,13 +1035,17 @@ def radar(
     snapshot, changed = monitor(feeds, prev or {})
     citations = feed_citations(feeds)
     checked = datetime.now(PT)
-    departure = check.weather.departure if check.weather is not None else departure_time(trip, checked)
+    departure = check.weather.departure if check.weather else departure_time(trip, requested_at)
     checked_at = checked.strftime("%I:%M %p PT, %a %b").lstrip("0")
     return {
         "checked_at": f"{checked_at} {checked.day}",
         "brief": {
             **brief.model_dump(mode="json"),
             "departure_is_night": departure_is_night(trip, departure),
+            "daylight": daylight_windows(trip, departure),
+            "departure": departure.isoformat(),
+            "checked_time": requested_at.replace(second=0, microsecond=0).isoformat(),
+            "weather_hourly": check.weather.hourly if check.weather else [],
             "disruptions": cited_disruptions(brief, citations, changed),
             "plan_b": cited_plan_b(brief, citations, is_demo),
         },

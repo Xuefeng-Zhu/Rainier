@@ -406,6 +406,10 @@ def test_claude_receives_weather_and_only_official_hazards_are_published(monkeyp
     assert context["nws_alerts"][0]["description"] == "Gusts to 40 mph."
     assert [row["url"] for row in context["official_commute_hazards"]["results"]] == [NEWS_URL]
     assert result["brief"]["weather"] == context["weather"]
+    assert result["brief"]["departure"] == context["departure"]
+    assert {row["end_time"] for row in result["brief"]["weather_hourly"]} == {
+        (start + timedelta(hours=1)).isoformat()
+    }
     advisory, closure = result["brief"]["hazards"]
     assert advisory["impact"] == "Gusts could also delay the Kingston alternative."
     assert advisory["severity"] == "moderate" and advisory["area"] == "Central Puget Sound"

@@ -73,6 +73,7 @@
         <p id="checked-at" hidden><span id="checked-date"></span><span id="checked-time"></span></p>
         <span id="demo-mode" class="badge tone-warn" hidden>Demo mode</span>
       </div>
+      <button id="sound-toggle" class="mono" type="button" aria-label="Sound and vibration" aria-pressed="true">Sound on</button>
     </header>
 
     <main class="wrap">
@@ -85,7 +86,13 @@
           <h2 id="departure-title"><svg class="icon" aria-hidden="true"><use href="#icon-ferry"></use></svg> Departure board</h2>
           <ul id="departure-rows" role="list"></ul>
         </section>
-        <h1 id="verdict" tabindex="-1">Check your trip.</h1>
+        <div class="verdict-heading">
+          <h1 id="verdict" tabindex="-1">Check your trip.</h1>
+          <svg id="status-ring" viewBox="0 0 40 40" aria-hidden="true" hidden>
+            <circle cx="20" cy="20" r="16" />
+            <circle cx="20" cy="20" r="16" pathLength="100" />
+          </svg>
+        </div>
         <p id="trip-copy" class="trip-copy">Live ferry, bridge, road, and transit updates.</p>
         <ul id="hero-stats" class="stats" hidden></ul>
       </section>
@@ -143,6 +150,22 @@
         </section>
       </div>
 
+      <section id="what-if" class="what-if frosted" aria-labelledby="what-if-title" hidden>
+        <div class="what-if-heading">
+          <h2 id="what-if-title"><label for="departure-offset">What if you leave at</label></h2>
+          <span id="verdict-chip" class="badge"></span>
+        </div>
+        <output id="departure-time" for="departure-offset" aria-live="off"></output>
+        <div class="departure-slider">
+          <input id="departure-offset" type="range" min="-120" max="240" step="15" value="0"
+                 aria-describedby="best-time what-if-note">
+          <span id="best-marker" aria-hidden="true"></span>
+        </div>
+        <div class="departure-offsets mono" aria-hidden="true"><span>−2 hr</span><span>+4 hr</span></div>
+        <p id="best-time"><span aria-hidden="true">◆</span> Best time to leave <strong id="best-departure"></strong></p>
+        <p id="what-if-note">Estimate from this trip check. Confirm schedules before leaving.</p>
+      </section>
+
       <form id="trip-form" class="trip-form frosted">
         <label for="trip">Your trip</label>
         <div class="trip-controls">
@@ -166,13 +189,16 @@
           <div class="journey-actions">
             <a href="#trip" id="edit-trip">Edit trip</a>
             <button id="recheck" type="button">Recheck</button>
+            <button id="share-brief" type="button">Share</button>
           </div>
+          <p id="share-status" class="sr-only" role="status"></p>
         </section>
 
         <div id="weather-layer" hidden></div>
 
         <section id="plan-b" class="journey plan-b frosted" aria-labelledby="plan-b-route" hidden>
           <p class="mono">Plan B</p>
+          <span id="plan-b-recommended" class="badge tone-warn" hidden>Recommended</span>
           <h2 id="plan-b-route" class="crossing-headline"></h2>
           <p id="plan-b-why"></p>
           <p id="plan-b-leave-by" class="badge tone-warn" hidden></p>

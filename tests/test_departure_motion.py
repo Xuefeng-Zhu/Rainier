@@ -1,6 +1,7 @@
 """Mobile browser checks. Run with Playwright and its WebKit browser installed."""
 
 import json
+import struct
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -203,5 +204,145 @@ def test_weather_demo_draws_and_pauses_mobile_particles(webkit, motion):
             document.dispatchEvent(new Event('visibilitychange'));
         }""")
         page.wait_for_function("particleCounts.length > pausedCount")
+    finally:
+        page.close()
+
+
+def test_mobile_what_if_sound_and_share(webkit):
+    page = webkit.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    requests, errors = [], []
+    page.on("request", lambda request: requests.append(request.url))
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""(() => {
+        window.effects = { notes: [], vibration: [], contexts: 0, shares: [] };
+        const gain = () => ({
+            connect: (other) => other, disconnect() {},
+            gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+        });
+        window.AudioContext = class {
+            constructor() { effects.contexts++; this.state = 'running'; }
+            currentTime = 1;
+            destination = {};
+            createGain = gain;
+            createOscillator() {
+                return { ...gain(), frequency: {}, start() { effects.notes.push(this.frequency.value); }, stop() {} };
+            }
+        };
+        Object.defineProperties(navigator, {
+            vibrate: { value: (pattern) => effects.vibration.push(pattern) },
+            canShare: { value: () => !window.downloadInstead },
+            share: { value: async ({ text, files: [file] }) => {
+                const data = new DataView(await file.arrayBuffer());
+                effects.shares.push([text, file.type, data.getUint32(16), data.getUint32(20)]);
+            } },
+        });
+    })()""")
+    page.route(f"{ORIGIN}/**", lambda route: route.fulfill(
+        path=PUBLIC / (route.request.url.removeprefix(ORIGIN).strip("/") or "index.html"),
+    ))
+    page.route(f"{ORIGIN}/api/health", lambda route: route.fulfill(json={"ok": True}))
+    forecast = {
+        "label": "Bainbridge", "time": "2026-12-12T07:00:00-08:00",
+        "gust_mph": 40, "temp_f": 46, "summary": "Windy", "source_url": "https://api.weather.gov/forecast",
+    }
+    event = {
+        "name": "Morning match", "venue": "Lumen Field",
+        "start": "2026-12-12T08:00:00-08:00", "est_end": "2026-12-12T08:40:00-08:00",
+        "impact": "high", "advice": "Allow extra time near the stadium.",
+        "source_url": "https://www.lumenfield.com/events-tickets/event-calendar",
+    }
+    response = {
+        "checked_at": "7:55 AM PT",
+        "brief": {
+            "status": "disrupted", "headline": "Service suspended", "advice": ["Allow extra time."],
+            "departure": "2026-12-12T07:55:00-08:00",
+            "departure_is_night": True,
+            "daylight": [["2026-12-12T08:00:00-08:00", "2026-12-12T16:00:00-08:00"]],
+            "checked_time": "2026-12-12T07:55:00-08:00",
+            "disruptions": [{
+                "where": "Bainbridge", "title": "Service suspended", "affects_user": True,
+                "mode": "ferry", "severity": "major",
+                "source_id": "wsf", "source_url": "https://wsdot.wa.gov",
+                "starts_at": "2026-12-12T07:30:00-08:00", "ends_at": "2026-12-12T08:10:00-08:00",
+            }],
+            "weather": [forecast],
+            "weather_hourly": [forecast, {
+                **forecast, "time": "2026-12-12T08:00:00-08:00",
+                "gust_mph": 9, "temp_f": 48, "summary": "Mostly cloudy",
+            }],
+            "events": [
+                event,
+                {**event, "name": "Community tour", "est_end": "2026-12-12T09:00:00-08:00", "impact": "low"},
+            ],
+            "plan_b": {"route": "Kingston–Edmonds", "leave_by": "8:10 a.m. PT",
+                       "why": "The ferry bypasses the delay.", "steps": ["Take the Kingston ferry."], "citations": []},
+        },
+        "sources": [], "changed": [], "snapshot": {}, "first_check": True,
+    }
+    page.route(f"{ORIGIN}/api/radar", lambda route: route.fulfill(json=response))
+
+    try:
+        page.goto(ORIGIN)
+        assert page.title() == "Sound Check · Puget Sound commute radar"
+        assert page.evaluate("effects.contexts") == 0
+        page.locator("#trip").fill("Bainbridge to Seattle, 7:55 am")
+        page.locator("#submit").click()
+        playwright.expect(page.locator("#verdict-chip")).to_have_text("Disrupted")
+        playwright.expect(page.locator("body")).to_have_attribute("data-weather", "wind")
+        playwright.expect(page.locator("body")).to_have_attribute("data-weather-night", "")
+        playwright.expect(page.locator("#status-ring")).to_be_visible()
+        playwright.expect(page.locator("#plan-b-recommended")).to_be_visible()
+        assert page.locator("#status-ring").evaluate("(el) => el.style.getPropertyValue('--ring-fill')") == "36"
+        assert page.evaluate("effects.notes.slice(0, 2)") == [98, 130.8]
+        assert page.evaluate("effects.notes.includes(460) && effects.notes.includes(523.3)")
+        assert page.evaluate("effects.vibration") == [[35, 55, 35]]
+        assert "8:40 AM" in page.locator("#best-departure").inner_text()
+        playwright.expect(page.locator("#best-marker")).to_be_visible()
+
+        slider = page.locator("#departure-offset")
+        assert [slider.get_attribute(key) for key in ("min", "max", "step")] == ["-120", "240", "15"]
+        slider.press("ArrowRight")
+        playwright.expect(page.locator("#verdict-chip")).to_have_text("Watch")
+        playwright.expect(page.locator(".departure-status")).to_have_text(["WATCH", "PLAN B"])
+        playwright.expect(page.locator("#plan-b-recommended")).to_be_visible()
+        playwright.expect(page.locator(".weather-summary")).to_have_text("Mostly cloudy")
+        playwright.expect(page.locator("body")).to_have_attribute("data-weather", "overcast")
+        playwright.expect(page.locator("body")).not_to_have_attribute("data-weather-night", "")
+        playwright.expect(page.locator(".event-row")).to_have_count(1)
+        playwright.expect(page.locator(".event-row")).to_contain_text("Morning match")
+        slider.press("ArrowRight")
+        playwright.expect(page.locator("#plan-b-recommended")).to_be_hidden()
+        slider.press("ArrowRight")
+        playwright.expect(page.locator("#verdict-chip")).to_have_text("Clear")
+        playwright.expect(page.locator(".departure-status")).to_have_text(["ON TIME", "PLAN B"])
+        playwright.expect(page.locator(".event-row")).to_have_count(0)
+        assert "8:40 AM" in slider.get_attribute("aria-valuetext")
+        assert page.evaluate("document.documentElement.scrollWidth") == 390
+        assert [url for url in requests if "/api/" in url] == [f"{ORIGIN}/api/health", f"{ORIGIN}/api/radar"]
+
+        page.locator("#share-brief").click()
+        page.wait_for_function("effects.shares.length === 1")
+        caption, mime, width, height = page.evaluate("effects.shares[0]")
+        assert caption.startswith("Running late? Sound Check says: Clear") and "8:40 AM" in caption
+        assert (mime, width, height) == ("image/png", 1080, 1350)
+        page.evaluate("window.downloadInstead = true")
+        with page.expect_download() as downloaded:
+            page.locator("#share-brief").click()
+        download = downloaded.value
+        assert download.suggested_filename == "sound-check-brief.png"
+        assert struct.unpack(">II", download.path().read_bytes()[16:24]) == (1080, 1350)
+
+        page.locator("#sound-toggle").click()
+        notes_before = page.evaluate("effects.notes.length")
+        slider.press("ArrowLeft")
+        slider.press("ArrowLeft")
+        slider.press("ArrowLeft")
+        playwright.expect(page.locator("#verdict-chip")).to_have_text("Disrupted")
+        assert page.evaluate("effects.notes.length") == notes_before
+        assert page.evaluate("effects.vibration") == [[35, 55, 35], 0]
+        page.reload()
+        playwright.expect(page.locator("#sound-toggle")).to_have_attribute("aria-pressed", "false")
+        assert page.evaluate("effects.contexts") == 0
+        assert not errors
     finally:
         page.close()
