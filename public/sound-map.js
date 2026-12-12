@@ -104,7 +104,30 @@ function markIncidents(incidents) {
 
 const hoverPointer = matchMedia("(hover: hover) and (pointer: fine)");
 
-export function SoundMapView({ trip, stops, incidents, plan, route: routeField, citation, label }) {
+function mapHazards(hazards) {
+  const areas = new Map();
+  for (const hazard of hazards) {
+    const locations = mapPlaces(hazard.area);
+    let bounds;
+    if (/\b(?:central puget sound|puget sound and hood canal)\b/i.test(hazard.area)) {
+      bounds = [246, 209, 92, 60];
+    } else if (/\bpuget sound\b/i.test(hazard.area)) {
+      bounds = [248, 207, 102, 157];
+    } else if (locations.length) {
+      const xs = locations.map((place) => places[place][0]);
+      const ys = locations.map((place) => places[place][1]);
+      bounds = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2,
+        (Math.max(...xs) - Math.min(...xs)) / 2 + 25, (Math.max(...ys) - Math.min(...ys)) / 2 + 20];
+    }
+    if (!bounds) continue;
+    const key = bounds.join(",");
+    if (!areas.has(key)) areas.set(key, { hazard, bounds });
+    if (areas.size === 3) break;
+  }
+  return [...areas.values()];
+}
+
+export function SoundMapView({ trip, stops, incidents, hazards = [], plan, route: routeField, citation, label }) {
   const id = useId();
   const [visitedPlan, setVisitedPlan] = useState(false);
   const [drawAlternate, setDrawAlternate] = useState(false);
@@ -121,6 +144,7 @@ export function SoundMapView({ trip, stops, incidents, plan, route: routeField, 
     ? parallelCrossing(detour)
     : routePath(detour);
   const markers = markIncidents(incidents);
+  const hazardAreas = mapHazards(hazards);
   const count = markers.reduce((sum, marker) => sum + marker.items.length, 0);
   const tone = (items) => items.some(({ severity }) => severity === "major") ? "cancel"
     : items.some(({ severity }) => severity === "minor") ? "warn" : "info";
@@ -167,6 +191,10 @@ export function SoundMapView({ trip, stops, incidents, plan, route: routeField, 
           coastlines.map((d) => h("path", { key: d, d }))),
         h("path", { d: lake, fill: `url(#${id}-water)`, stroke: "#6c9ab1", strokeWidth: 1.1 }),
         h("rect", { width: 480, height: 398, fill: `url(#${id}-grid)` }),
+        hazardAreas.map(({ hazard, bounds: [cx, cy, rx, ry] }) =>
+          h("ellipse", { key: `${cx},${cy},${rx},${ry}`, cx, cy, rx, ry,
+            className: `sound-map-hazard hazard-${hazard.severity}` },
+            h("title", null, `${hazard.title} · ${hazard.area} (approximate)`))),
         h("g", { className: "sound-map-crossings" },
           crossings.map((line) => h("path", { key: line[0] + line[1], d: routePath(line) }))),
         h("g", { className: "sound-map-compass", transform: "translate(442 42)" },
@@ -222,6 +250,7 @@ export function SoundMapView({ trip, stops, incidents, plan, route: routeField, 
         primary ? h("span", { className: "legend-primary" }, "Your route") : h("span", null, "Route unavailable"),
         showingPlan && (alternate ? h("span", { className: "legend-alternate" }, "Plan B")
           : h("span", null, "Plan B directions only")),
+        hazardAreas.length > 0 && h("span", { className: "legend-hazard" }, "Approximate hazard area"),
         count > 0 && h("span", { className: "legend-incident" }, `${count} mapped ${count === 1 ? "incident" : "incidents"}`))));
 }
 

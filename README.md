@@ -12,10 +12,11 @@ Sound Check uses the official Anthropic and Tavily Python SDKs. Claude runs a to
 - **Search** powers `search_local_news`, which defaults to a week of results from regional agencies and local outlets. The server caches the results of matching Search and Extract calls in memory for 60 seconds per worker.
 - **Monitor** compares fingerprints of extracted pages and sets of URLs for matching searches. The browser sends its previous snapshot from localStorage. A failed feed keeps its last successful fingerprint when rechecked. A new badge means the cited source changed since the prior check.
 - **List** comes from Claude's structured `submit_brief` tool. The app checks citations against the tool results and shows which incidents affect your trip. The footer shows which feeds were available.
+- **Weather and hazards** checks the departure-hour forecast and active alerts at known Puget Sound endpoints. One official-domain Tavily search adds reports such as wind closures, rail landslides, ice, and ferry fog delays. Claude uses these checks for the verdict and Plan B. NWS responses are cached for ten minutes per worker. [National Weather Service API](https://www.weather.gov/documentation/services-web-api)
 - **Plan B** searches the past month of local agency and news results for an alternate route on Watch or Disrupted trips. The card shows the route, steps, and checked source links when an option is available. Demo mode offers rule-based alternatives for common trips.
 - **Generative view** sends the checked brief and its citations to `POST /api/brief-ui`. Claude writes a card in OpenUI Lang, and the browser renders it as the server streams it. Demo mode streams a card from the same brief without a Claude key. The standard brief stays available if the generated card fails. [OpenUI renderer](https://www.openui.com/docs/openui-lang/renderer)
 
-**Demo mode** checks the official pages and runs one Tavily search. It builds a rule-based brief from alert headings and search results, recognizing common ferry route abbreviations. It uses Watch when a feed is unavailable or the rules detect an advisory.
+**Demo mode** builds the brief from local fixtures. Choose **Bainbridge → Seattle** to see a cancelled sailing, a Wind Advisory with 40 mph gusts, and the hazard area in Generative view.
 
 ## Run locally
 
@@ -37,7 +38,7 @@ set +a
 uvicorn api.index:app --port 8000
 ```
 
-Open [http://localhost:8000](http://localhost:8000). For a live-feed demo without an Anthropic key, start with `RADAR_FAKE_LLM=1 uvicorn api.index:app --port 8000`.
+Open [http://localhost:8000](http://localhost:8000). To use the demo fixtures without API keys, start with `RADAR_FAKE_LLM=1 uvicorn api.index:app --port 8000`.
 
 | Variable | Purpose |
 | --- | --- |
@@ -48,7 +49,7 @@ Open [http://localhost:8000](http://localhost:8000). For a live-feed demo withou
 
 ### API and tests
 
-`GET /api/health` returns service and demo-mode status. `POST /api/radar` accepts a `trip` string and an optional `prev` snapshot.
+`GET /api/health` returns service and demo-mode status. `POST /api/radar` and its alias `POST /api/brief` accept a `trip` string and an optional `prev` snapshot.
 
 ```sh
 curl http://localhost:8000/api/radar \

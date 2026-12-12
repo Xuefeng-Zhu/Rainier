@@ -10,6 +10,7 @@ import { createLibrary, createParser, defineAction, defineComponent, mergeStatem
 import { z } from "https://esm.sh/zod@4.1.12/v4?target=es2022";
 
 import { SoundMapView } from "./sound-map.js";
+import { hazardCard, weatherStrip } from "./weather.js";
 
 const verdicts = {
   clear: ["Clear", "ok"], watch: ["Watch", "warn"], disrupted: ["Disrupted", "cancel"],
@@ -151,10 +152,10 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
   const define = (name, schema, component) => defineComponent({
     name, props: z.object(schema), description: name, component,
   });
-  const citation = (url, text) => {
+  const citation = (url, text, label) => {
     const href = citations.get(url);
     return href
-      ? h("a", { href, target: "_blank", rel: "noopener noreferrer" }, text)
+      ? h("a", { href, target: "_blank", rel: "noopener noreferrer", "aria-label": label }, text)
       : null;
   };
   const incidentIndexes = z.array(z.number().int().min(0).max(11)).max(6);
@@ -173,7 +174,7 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
     const valid = stops.length >= 2 && stops.length === modes.length + 1 &&
       stops.every((stop) => tripText.includes(stop.toLowerCase()));
     return h(SoundMapView, { trip, stops: valid ? stops : [],
-      incidents: incidents(props.indexes), plan, route, citation, label });
+      incidents: incidents(props.indexes), hazards: brief.hazards ?? [], plan, route, citation, label });
   });
 
   const StatusRing = define("StatusRing", {
@@ -259,6 +260,9 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
   const AdviceSteps = define("AdviceSteps", {}, () =>
     panel("generated-advice", "Next steps", stepList(brief.advice)));
 
+  const WeatherStrip = define("WeatherStrip", {}, () => weatherStrip(h, brief.weather, citation, "h4"));
+  const HazardCard = define("HazardCard", {}, () => hazardCard(h, brief.hazards, citation, "h4"));
+
   const PlanSteps = define("PlanSteps", {}, () => plan && panel("generated-plan", "Plan B",
     h("strong", { className: "generated-plan-route" }, label(plan.route, 150)),
     h("p", null, label(plan.why, 220)),
@@ -273,6 +277,14 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
     const feedUrls = new Set(feeds.map(({ url }) => url));
     const extra = new Map();
     for (const item of brief.disruptions) {
+      if (!feedUrls.has(item.source_url) && !extra.has(item.source_url))
+        extra.set(item.source_url, label(item.title, 100));
+    }
+    for (const item of brief.weather ?? []) {
+      if (!feedUrls.has(item.source_url) && !extra.has(item.source_url))
+        extra.set(item.source_url, `Forecast for ${item.label}`);
+    }
+    for (const item of brief.hazards ?? []) {
       if (!feedUrls.has(item.source_url) && !extra.has(item.source_url))
         extra.set(item.source_url, label(item.title, 100));
     }
@@ -328,7 +340,8 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
         return h("p", null, h("strong", null, `${departure[0]} → ${formatClock(departure[1] + action.offset)}`),
           " · Preview only. Check the operator for sailing availability.");
       case "advice":
-        return h("div", null, h("p", null, "Advice from your original check"), stepList(brief.advice));
+        return h("div", null, h("p", null, "Advice from your original check"), stepList(brief.advice),
+          hazardCard(h, brief.hazards, citation, "h4"), weatherStrip(h, brief.weather, citation, "h4"));
       case "incident":
         return h("p", null, h("strong", null, label(incident.title, 130)), " ", label(incident.summary, 220));
       case "timing":
@@ -350,9 +363,10 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
           key: `${action.sequence}-${i}` }, renderNode(detail))));
     });
 
-  const children = [SoundMap, StatusRing, IncidentTimeline, ImpactChart, AdviceSteps, PlanSteps, SourceGrid];
+  const children = [SoundMap, StatusRing, IncidentTimeline, ImpactChart, AdviceSteps, PlanSteps, SourceGrid,
+    WeatherStrip, HazardCard];
   const Card = define("Card", {
-    children: z.array(z.union(children.map((child) => child.ref))).max(7),
+    children: z.array(z.union(children.map((child) => child.ref))).max(9),
     buttons: z.array(ActionButton.ref).max(4),
     pane: reactive(z.enum(["map", "timeline", "sources"])),
     offset: reactive(z.union([z.literal(15), z.literal(30)])),
@@ -368,7 +382,7 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
     const visibleTabs = tabs.filter(([key]) => key !== "timeline" || brief.status !== "clear");
     const inPane = (node, key) => key === "sources" ? node.typeName === "SourceGrid"
       : key === "timeline" ? ["IncidentTimeline", "ImpactChart"].includes(node.typeName)
-        : ["SoundMap", "PlanSteps", "AdviceSteps"].includes(node.typeName);
+        : ["SoundMap", "PlanSteps", "AdviceSteps", "HazardCard", "WeatherStrip"].includes(node.typeName);
     return h("div", { className: "generated-card tone-" + tone, "data-verdict": brief.status },
       !busy && h("div", { className: "generated-controls" },
         h("div", { className: "generated-tabs", role: "tablist", "aria-label": "Trip details",
@@ -438,7 +452,7 @@ async function* briefEvents(body, signal) {
 }
 
 const MAX_PROGRAM = 16000;
-const visualRefs = "(?:map|status|alternate|timeline|impact|advice|sources)";
+const visualRefs = "(?:map|status|hazards|weather|alternate|timeline|impact|advice|sources)";
 const buttonRefs = "(?:plan|later|explain|coverage)";
 const refs = (name) => String.raw`\[\s*(?:${name}(?:\s*,\s*${name})*)?\s*\]`;
 const numbers = refs("(?:[0-9]|1[01])");
@@ -447,6 +461,8 @@ const initialRules = {
   root: new RegExp(String.raw`^Card\(${refs(visualRefs)},\s*${refs(buttonRefs)},\s*\$pane,\s*\$offset,\s*reply\)$`),
   map: new RegExp(String.raw`^SoundMap\(${strings},\s*${strings},\s*${numbers},\s*\$route\)$`),
   status: /^StatusRing\(\$pane\)$/,
+  hazards: /^HazardCard\(\)$/,
+  weather: /^WeatherStrip\(\)$/,
   "$pane": /^"map"$/,
   "$offset": /^30$/,
   "$route": /^"primary"$/,
@@ -596,7 +612,10 @@ export async function renderBriefUI(container, result, citations, signal, callba
   if (result.brief.disruptions.length) required.push("explain");
   const panels = card.props.children.map(({ typeName }) => typeName);
   const buttons = card.props.buttons?.map(({ statementId }) => statementId) ?? [];
-  if (required.some((name) => !statements.has(name)) || new Set(panels).size !== panels.length ||
+  if (required.some((name) => !statements.has(name)) ||
+      Boolean(result.brief.hazards?.length) !== panels.includes("HazardCard") ||
+      Boolean(result.brief.weather?.length) !== panels.includes("WeatherStrip") ||
+      new Set(panels).size !== panels.length ||
       new Set(buttons).size !== buttons.length ||
       statements.has("explain") && !result.brief.disruptions[Number(statements.get("explain").match(/(\d+)\)\)$/)[1])]) {
     throw new Error("OpenUI brief is missing required content or has duplicate controls");

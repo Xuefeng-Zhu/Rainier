@@ -25,8 +25,9 @@ Use only the syntax and signatures below. Output one assignment per line with JS
 and positional arguments. Start with root, then map and status. Use these exact statement names.
 Output plain OpenUI Lang only. Do not add tools, expressions, URLs, comments or Markdown.
 
-Card(children, buttons, $pane, $offset, reply) — up to seven visual children and four buttons.
-SoundMap(stops: string[], modes: string[], indexes: number[], $route) — schematic plus Plan B switch.
+Card(children, buttons, $pane, $offset, reply) — up to nine visual children and four buttons.
+SoundMap(stops: string[], modes: string[], indexes: number[], $route) — route schematic with
+  incident markers, approximate hazard areas and a Plan B switch.
   Copy 2 to 5 place names from the trip in travel order (100 characters each), one mode per leg:
   "ferry", "bridge", "road", "rail", "bus", "walk", or "unspecified". Use empty stops and modes
   for unclear endpoints. Never infer stops from alerts.
@@ -36,6 +37,8 @@ ImpactChart(indexes: number[]) — severity by travel mode.
 AdviceSteps() — checked recommendations.
 PlanSteps() — checked alternate and citations.
 SourceGrid() — checked sources.
+WeatherStrip() — cited departure-hour forecasts at the trip endpoints.
+HazardCard() — cited hazards with severity, area, end time and trip impact.
 ActionButton(@BriefAction(kind, incidentIndex)) — click asks the host for a streamed follow-up.
   Use "coverage" to review sources; "departure" to review checked evidence for a later departure
   using the rider's offset; "plan" to review a supplied alternate; "explain" for one alert.
@@ -44,19 +47,25 @@ ActionButton(@BriefAction(kind, incidentIndex)) — click asks the host for a st
   explain if there are no disruptions. Include coverage and departure in every layout (the app
   hides departure for ambiguous times). For Disrupted include all applicable actions.
 FollowUpResult([]) — required empty slot in the initial layout.
+Detail(kind) — a checked evidence block used only in follow-up patches.
 
-Clear uses map, status, sources. Watch adds timeline and advice, impact if there are incidents,
-and alternate after advice if available. Disrupted puts alternate before timeline if available.
+For every verdict, add HazardCard and WeatherStrip after map and status when their flags
+are true, in that order if both are present.
+Clear also includes sources. Watch adds timeline and advice, impact immediately after the
+timeline if there are incidents, and alternate after advice if available. Disrupted puts
+alternate before timeline if available. Put sources last.
 Use up to six unique indexes (on-route first, major before minor before info), repeated across
 map, timeline and impact. Use exactly these defaults for the tabs, route switch and time input.
 
-Example for Disrupted with an alternate and one incident:
-root = Card([map, status, alternate, timeline, impact, advice, sources], [plan, later, explain, coverage], $pane, $offset, reply)
+Example for Disrupted with weather, hazards, an alternate and one incident:
+root = Card([map, status, hazards, weather, alternate, timeline, impact, advice, sources], [plan, later, explain, coverage], $pane, $offset, reply)
 map = SoundMap(["Bainbridge", "downtown Seattle"], ["ferry"], [0], $route)
 status = StatusRing($pane)
 $pane = "map"
 $offset = 30
 $route = "primary"
+hazards = HazardCard()
+weather = WeatherStrip()
 alternate = PlanSteps()
 timeline = IncidentTimeline([0])
 impact = ImpactChart([0])
@@ -75,6 +84,7 @@ Output exactly three OpenUI Lang assignments, one per line, with no Markdown or 
 Use reply = FollowUpResult([lead, support]) first, then lead = Detail("kind") and
 support = Detail("kind") with two distinct allowed kinds. Choose their order to emphasize
 what matters for this trip. The app supplies all checked facts. Never add travel claims.
+Use checked weather and hazards to help prioritize the two details when relevant.
 Allowed pairs by action:
 plan: "route" and "directions".
 departure: "departure" and "advice". This is a preview from the existing check.
@@ -134,6 +144,10 @@ def fake_document(brief: Brief, trip: str = "") -> Iterator[str]:
         "map": f"SoundMap({json.dumps(stops, ensure_ascii=False)}, {json.dumps(modes)}, {indexes}, $route)",
         "status": "StatusRing($pane)",
     }
+    if brief.hazards:
+        children["hazards"] = "HazardCard()"
+    if brief.weather:
+        children["weather"] = "WeatherStrip()"
     if brief.status != "clear":
         if brief.plan_b and brief.status == "disrupted":
             children["alternate"] = "PlanSteps()"
@@ -186,12 +200,18 @@ def layout_input(brief: Brief, trip: str, action: FollowUp | None) -> str:
             evidence = {"route": brief.plan_b.route[:150], "why": brief.plan_b.why[:220]}
         if action.kind == "departure":
             evidence = {"advice": [step[:220] for step in brief.advice]}
+        evidence.update(
+            weather=[item.model_dump(mode="json") for item in brief.weather],
+            hazards=[item.model_dump(mode="json") for item in brief.hazards],
+        )
     return json.dumps({
         "trip": trip,
         **({"action": action.model_dump(exclude_none=True), "evidence": evidence} if action else {}),
         "brief": {
             "status": brief.status,
             "plan_b": brief.plan_b is not None,
+            "weather": bool(brief.weather),
+            "hazards": bool(brief.hazards),
             "disruptions": [
                 {"title": item.title[:130], "when": item.when[:100], "mode": item.mode,
                  "severity": item.severity, "affects_user": item.affects_user}

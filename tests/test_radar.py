@@ -6,8 +6,9 @@ from anthropic.types import TextBlock, ThinkingBlock, ToolUseBlock
 import pytest
 from fastapi.testclient import TestClient
 
-from api.brief_ui import fake_document
+from api.brief_ui import FollowUp, fake_document, layout_input
 from api.index import app
+from api import weather
 
 core = importlib.import_module("api.radar")
 
@@ -75,7 +76,7 @@ def reset_config(monkeypatch):
 @pytest.fixture
 def sdk(monkeypatch):
     state = {"bulletin": BULLETIN, "extract_fails": False, "search_fails": False, "news": [],
-             "alternatives": []}
+             "alternatives": [], "hazards": []}
     tavily = MagicMock()
     claude = MagicMock()
     tavily_client = MagicMock()
@@ -95,12 +96,17 @@ def sdk(monkeypatch):
     def search(**kwargs):
         if state["search_fails"]:
             raise core.tavily_errors.ForbiddenError("Unavailable")
+        if kwargs["include_domains"] == list(weather.HAZARD_DOMAINS):
+            return {"results": state["hazards"]}
         return {"results": state["alternatives"] if kwargs["time_range"] == "month" else state["news"]}
 
     tavily.extract.side_effect = extract
     tavily.search.side_effect = search
     monkeypatch.setattr(core, "TavilyClient", tavily_client)
+    monkeypatch.setattr(core, "DemoTravelClient", lambda _: tavily)
     monkeypatch.setattr(core.anthropic, "Anthropic", anthropic_client)
+    monkeypatch.setattr(weather, "_cache", {})
+    monkeypatch.setattr(weather.requests, "get", MagicMock(side_effect=weather.requests.Timeout))
     return state, tavily, claude
 
 
@@ -171,7 +177,7 @@ def test_demo_endpoint_caches_and_reports_monitor_changes(monkeypatch, sdk):
         assert "crew shortage" in third["brief"]["disruptions"][0]["summary"]
         assert tavily.extract.call_count == tavily.search.call_count == 2
 
-    core.TavilyClient.assert_called_with(api_key="tvly-sandbox")
+    core.TavilyClient.assert_not_called()
     claude.messages.create.assert_not_called()
 
 
@@ -262,12 +268,15 @@ def test_claude_drives_sdk_tools_and_checks_citations(monkeypatch, sdk):
     assert result["demo_mode"] is False
     assert result["brief"]["plan_b"] == PLAN_B
     assert [row["tool"] for row in result["trace"]] == [
-        "check_official_sources", "search_local_news", "extract_page", "find_alternatives", "submit_brief",
+        "check_official_sources", "check_weather", "search_hazards", "search_local_news", "extract_page",
+        "find_alternatives", "submit_brief",
     ]
     assert all(row["args_summary"] and row["ms"] >= 0 for row in result["trace"])
-    assert [row["result_count"] for row in result["trace"][:3]] == [1, 1, 1]
+    assert [row["result_count"] for row in result["trace"][3:5]] == [1, 1]
     assert tavily.extract.call_args.kwargs["urls"] == [NEWS_URL]
-    news_search, alternative_search = [call.kwargs for call in tavily.search.call_args_list]
+    hazard_search, news_search, alternative_search = [call.kwargs for call in tavily.search.call_args_list]
+    assert hazard_search["time_range"] == "day"
+    assert hazard_search["include_domains"] == list(weather.HAZARD_DOMAINS)
     assert news_search["query"] == "SR 520 closure"
     assert news_search["time_range"] == "day"
     assert news_search["include_domains"] == ["wsdot.wa.gov"]
@@ -286,10 +295,69 @@ def test_claude_drives_sdk_tools_and_checks_citations(monkeypatch, sdk):
     assert payload["changed_since_last_check"] == ["wsf"]
     assert payload["pages"][0]["content"] == BULLETIN.strip()
     assert payload["pages"][1]["ok"] is False
+    assert payload["weather"] == [] and payload["nws_alerts"] == []
+    assert all(not feed["ok"] for feed in payload["weather_checks"])
+    assert payload["official_commute_hazards"]["ok"]
+    assert result["brief"]["weather"] == [] and result["brief"]["hazards"] == []
+    assert all(not feed["ok"] for feed in result["sources"] if feed["id"].startswith("nws-"))
     assert "find_alternatives" not in {spec["name"] for spec in history[-1]["tools"]}
     last_assistant, last_result = history[-1]["messages"][-2:]
     assert [block.type for block in last_assistant["content"]] == ["tool_use"]
     assert last_result["content"][0]["tool_use_id"] == "alternatives"
+
+
+def test_claude_receives_weather_and_only_official_hazards_are_published(monkeypatch, sdk):
+    from datetime import datetime, timedelta
+
+    state, tavily, claude = sdk
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
+    departure = weather.departure_time(TRIP, datetime.now(weather.PT))
+    start = departure.replace(minute=0)
+    ends = (departure + timedelta(hours=4)).isoformat()
+    alert_url = f"{weather.NWS}/alerts/urn:oid:wind"
+    hourly_url = f"{weather.NWS}/gridpoints/SEW/125,68/forecast/hourly"
+
+    def get(url, **kwargs):
+        response = MagicMock()
+        if "/alerts/active?" in url:
+            response.json.return_value = {"features": [{"id": alert_url, "properties": {
+                "event": "Wind Advisory", "ends": ends, "severity": "Moderate",
+                "areaDesc": "Central Puget Sound", "description": "Gusts to 40 mph.",
+            }}]}
+        elif url == hourly_url:
+            response.json.return_value = {"properties": {"periods": [{
+                "startTime": start.isoformat(), "endTime": (start + timedelta(hours=1)).isoformat(),
+                "temperature": 46, "windSpeed": "25 mph", "windGust": "40 mph", "shortForecast": "Windy",
+            }]}}
+        else:
+            response.json.return_value = {"properties": {"forecastHourly": hourly_url}}
+        return response
+
+    monkeypatch.setattr(weather.requests, "get", get)
+    unofficial = "https://wsdot.wa.gov.example.org/news/wind"
+    state["hazards"] = [NEWS_RESULT, {"url": unofficial, "title": "Fake closure"}]
+    reported = {"title": "SR 520 closure", "severity": "moderate", "area": "SR 520",
+                "until": ends, "impact": "This closure rules out SR 520 as a detour.", "source_url": NEWS_URL}
+    claude.messages.create.side_effect = [
+        tool_call("check_official_sources", {}, "official"),
+        tool_call("submit_brief", {**CLAUDE_BRIEF, "hazards": [
+            {**reported, "title": "Wind Advisory", "source_url": alert_url, "severity": "severe",
+             "impact": "Gusts could also delay the Kingston alternative."},
+            reported, {**reported, "title": "Invented", "source_url": unofficial},
+        ]}, "submit"),
+    ]
+
+    result = core.radar(TRIP)
+    assert tavily.search.call_count == 1
+    context = json.loads(claude.messages.create.call_args.kwargs["messages"][-1]["content"][0]["content"])
+    assert context["weather"][0]["gust_mph"] == 40
+    assert context["nws_alerts"][0]["description"] == "Gusts to 40 mph."
+    assert [row["url"] for row in context["official_commute_hazards"]["results"]] == [NEWS_URL]
+    assert result["brief"]["weather"] == context["weather"]
+    advisory, closure = result["brief"]["hazards"]
+    assert advisory["impact"] == "Gusts could also delay the Kingston alternative."
+    assert advisory["severity"] == "moderate" and advisory["area"] == "Central Puget Sound"
+    assert closure == reported
 
 
 def test_budget_finishes_with_structured_tool_for_model_override(monkeypatch, sdk):
@@ -307,7 +375,7 @@ def test_budget_finishes_with_structured_tool_for_model_override(monkeypatch, sd
     result = core.radar(TRIP)
     assert result["brief"]["status"] == "disrupted"
     assert claude.messages.create.call_count == core.MAX_TOOL_TURNS
-    assert tavily.search.call_count == 1
+    assert tavily.search.call_count == 2
     first, *_, last = claude.messages.create.call_args_list
     assert first.kwargs["model"] == "claude-sonnet-5-5"
     assert first.kwargs["tool_choice"]["type"] == last.kwargs["tool_choice"]["type"] == "auto"
@@ -439,6 +507,31 @@ def test_brief_ui_rejects_invalid_follow_ups(monkeypatch, action):
     result = {"brief": CLAUDE_BRIEF, "trip": TRIP, "action": {"previous": "root", **action}}
     with TestClient(app) as client:
         assert client.post("/api/brief-ui", json=result).status_code == 422
+
+
+def test_offline_demo_streams_weather_and_hazards(monkeypatch):
+    monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+    for owner, name in [(core, "TavilyClient"), (core.anthropic, "Anthropic"), (weather.requests, "get")]:
+        monkeypatch.setattr(owner, name, MagicMock(side_effect=AssertionError("Unexpected network access")))
+    with TestClient(app) as client:
+        disrupted = client.post("/api/radar", json={"trip": TRIP}).json()
+        brief = disrupted["brief"]
+        assert brief["status"] == "disrupted"
+        assert [item["gust_mph"] for item in brief["weather"]] == [40, 35]
+        assert [item["title"] for item in brief["hazards"]] == ["Wind Advisory"]
+        stream = client.post("/api/brief-ui", json={"trip": TRIP, "brief": brief})
+        events = [json.loads(line.removeprefix("data: ")) for line in stream.iter_lines() if line]
+        assert events[-1] == {"done": True}
+        document = "".join(event["text"] for event in events[:-1])
+        assert "hazards = HazardCard()" in document and "weather = WeatherStrip()" in document
+        assert document.startswith("root = Card([map, status, hazards, weather,")
+        action = FollowUp(kind="departure", offset=30, previous=document)
+        evidence = json.loads(layout_input(core.Brief.model_validate(brief), TRIP, action))["evidence"]
+        assert evidence["weather"] == brief["weather"]
+        assert evidence["hazards"] == brief["hazards"]
+        clear = client.post("/api/radar", json={"trip": "West Seattle to downtown Seattle"}).json()
+        assert clear["brief"]["status"] == "clear" and clear["brief"]["hazards"] == []
+        assert client.post("/api/radar", json={"trip": TRIP}).json()["brief"] == brief
 
 
 def test_openui_demo_prioritizes_trip_incidents_on_watch():

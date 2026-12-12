@@ -90,6 +90,7 @@ def health() -> dict:
     return {"ok": True, "demo_mode": enabled, **({"demo_trip": DEMO_TRIP} if enabled else {})}
 
 
+@app.post("/api/brief", dependencies=[Depends(rate_limit)])
 @app.post("/api/radar", dependencies=[Depends(rate_limit)])
 def check_trip(request: RadarRequest) -> dict:
     if request.demo_sample:

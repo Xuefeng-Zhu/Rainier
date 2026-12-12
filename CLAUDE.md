@@ -7,6 +7,7 @@ Sound Check: a Puget Sound commute radar. The user enters a trip (e.g. "Bainbrid
 - `api/index.py` — FastAPI app. `GET /api/health`, `POST /api/radar` (`trip`, optional `prev` snapshot), `POST /api/brief-ui` (SSE stream). Mounts `public/` last so API routes win locally.
 - `api/radar.py` — core. `radar()` builds a `TripCheck` (wraps `TavilyClient`, records a trace) and calls `ask_claude()`, a tool-use loop (`MAX_TOOL_TURNS=6`) over `check_official_sources` (Tavily Extract of fixed WSF/Sound Transit/Metro/WSDOT pages), `search_local_news` (Tavily Search), `extract_page`, and the terminal `submit_brief` tool (structured `Brief`). `monitor()` diffs page fingerprints against the client's `prev` snapshot; `cited_disruptions()` validates citations. 60s in-memory cache (`cached_results`). `fake_brief()` is the rule-based demo path.
 - `api/brief_ui.py` — `stream_brief_ui()` streams an OpenUI Lang card for a finished brief as SSE (`data: {"text": ...}`, then `{"done": true}`); `fake_document()` in demo mode.
+- `api/weather.py` — resolves known trip endpoints, fetches and caches departure-hour NWS forecasts and active alerts, and defines the weather and hazard schemas. The first Claude tool result includes this data and one official-domain Tavily hazard search.
 - `public/` — no build step. `index.html`, `app.js` (main UI, trace timeline, localStorage snapshot), `brief-ui.js` (ES module; React + OpenUI renderer loaded from esm.sh), `styles.css`.
 - `tests/test_radar.py` — pytest with mocked Anthropic/Tavily SDKs (`sdk` fixture).
 - `vercel.json` — `@vercel/python` for `api/index.py`, `@vercel/static` for `public/**`.
@@ -26,7 +27,7 @@ The app does not load `.env` itself — export it into the shell.
 - `ANTHROPIC_API_KEY` — required unless demo mode; missing key returns 503 from `/api/radar` and `/api/brief-ui`.
 - `TAVILY_API_KEY` — falls back to `tvly-sandbox` if empty (for sandboxes that inject Tavily auth).
 - `RADAR_MODEL` — model override; defaults to `claude-haiku-5-5` (`DEFAULT_MODEL` in `api/radar.py`).
-- `RADAR_FAKE_LLM=1` — demo mode: live feeds + one search, rule-based brief (always "Watch"), no Claude calls.
+- `RADAR_FAKE_LLM=1` — demo mode: local travel and weather fixtures, including a Disrupted Bainbridge → Seattle scenario.
 
 ## Conventions
 - Use the official `anthropic` and `tavily-python` SDKs; no hand-rolled HTTP to either API.
