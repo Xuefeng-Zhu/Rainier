@@ -42,7 +42,7 @@ flowchart LR
 | Feature | What to look for |
 | --- | --- |
 | **Departure board** | Type a trip or choose a preset. See the trip verdict, relevant rows, and Plan B when available. The board summarizes the check for your trip. |
-| **Cinematic opening and ferry loader** | An animated Puget Sound map zooms toward your route, then a sailing ferry and live tool trace show the check in progress. Open **Completed checks** for timings, result counts, and source changes. |
+| **Cinematic opening and ferry loader** | An animated Puget Sound map zooms toward your route, then clouds part over Mount Rainier as the ferry sails and the live tool trace updates. Open **Completed checks** for timings, result counts, and source changes. |
 | **Weather scene and events** | The backdrop reacts to trip weather and daylight. See conditions at recognized endpoints, cited hazards, and crowd advice for Lumen Field, T-Mobile Park, Climate Pledge Arena, and Husky Stadium when relevant. |
 | **Departure what-if** | Move the slider in 15-minute steps from two hours earlier to four hours later. Rainier estimates how timing changes the outlook from the current check. |
 | **Generative view and SoundMap** | Open the streamed dashboard to explore the route, supported alternates, hazards, and events when available. **How this was built** shows the OpenUI Lang program. |
@@ -126,7 +126,5 @@ Use a returned `snapshot` as `prev` on the next check. FastAPI also exposes [int
 Built by Frank Zhu with Claude, Tavily, and OpenUI Lang. Weather data comes from the National Weather Service. [NWS API](https://www.weather.gov/documentation/services-web-api)
 
 The ferry photograph is by Tobias Eigen, cropped and resized for Rainier. [Original photo](https://commons.wikimedia.org/wiki/File:Ferry_Wenatchee_enroute_to_Bainbridge_Island_WA.jpg) · [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)
-
-Loader animation “Ship-Way” by Yusuf Kaya via LottieFiles (Lottie Simple License), adapted for Rainier’s palette and waterline.
 
 **License** · The repository currently has no software license file. The photograph is licensed separately as credited above.

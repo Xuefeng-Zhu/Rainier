@@ -40,8 +40,10 @@ export function createFerryProgress(visual) {
     }
     progress.value = value;
     count.textContent = `${value} / ${progress.max}`;
-    fill.style.transform = `scaleX(${value / progress.max})`;
-    marker.style.transform = `translateX(${100 * value / progress.max}%)`;
+    const fraction = value / progress.max;
+    fill.style.transform = `scaleX(${fraction})`;
+    marker.style.transform = `translateX(${100 * fraction}%)`;
+    visual.style.setProperty("--mountain-reveal", fraction);
   }
 
   return {
@@ -72,73 +74,5 @@ export function createFerryProgress(visual) {
     complete() {
       show("Trip brief ready", progress.max);
     },
-  };
-}
-
-export function playFerryLoader(visual, motion) {
-  let player;
-  let canvas;
-  let stopped = false;
-
-  function syncMotion() {
-    if (!player?.isLoaded) return;
-    if (motion.matches) {
-      player.pause();
-      player.setFrame(0);
-    } else {
-      player.play();
-    }
-  }
-
-  function clearCanvas() {
-    visual.removeAttribute("data-ready");
-    canvas?.remove();
-  }
-
-  function destroy() {
-    motion.removeEventListener("change", syncMotion);
-    const instance = player;
-    player = undefined;
-    instance?.destroy();
-  }
-
-  function fallback() {
-    if (!stopped) clearCanvas();
-    destroy();
-  }
-
-  import("https://esm.sh/@lottiefiles/dotlottie-web@0.77.1").then(({ DotLottie }) => {
-    if (stopped) return;
-    canvas = document.createElement("canvas");
-    canvas.className = "ferry-canvas";
-    visual.querySelector(".ferry-vessel").append(canvas);
-    player = new DotLottie({
-      canvas,
-      src: "/ferry-way-rainier.lottie",
-      loop: true,
-      autoplay: false,
-      renderConfig: {
-        devicePixelRatio: Math.min(window.devicePixelRatio, 2),
-        autoResize: true,
-        freezeOnOffscreen: false,
-      },
-    });
-    // WASM can finish initializing after a fast trip has already exited.
-    player.addEventListener("ready", () => { if (stopped) destroy(); });
-    player.addEventListener("loadError", fallback);
-    player.addEventListener("renderError", fallback);
-    player.addEventListener("load", () => {
-      if (stopped) return;
-      syncMotion();
-      if (!player) return;
-      motion.addEventListener("change", syncMotion);
-      visual.setAttribute("data-ready", "");
-    });
-  }).catch(fallback);
-
-  return () => {
-    stopped = true;
-    clearCanvas();
-    if (player?.isReady) destroy();
   };
 }

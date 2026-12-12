@@ -122,26 +122,106 @@
         <p id="announcement" class="sr-only" role="status"></p>
         <div id="loading" class="checking-panel" hidden>
           <div class="ferry-visual" id="sailing-ferry">
-            <div class="ferry-scene" aria-hidden="true">
-              <div class="ferry-horizon"></div>
-              <div class="ferry-vessel">
-                <div class="ferry-shadow"></div>
-              </div>
-              <svg class="ferry-water" viewBox="0 0 800 100" preserveAspectRatio="none">
-                <defs>
-                  <linearGradient id="ferry-water-fill" x2="0" y2="1">
-                    <stop stop-color="#557688"/>
-                    <stop offset="1" stop-color="#102339" stop-opacity="0"/>
-                  </linearGradient>
-                  <path id="ferry-swell" d="M0 18Q100 1 200 18T400 18 600 18 800 18V100H0Z"/>
-                  <path id="ferry-ripple" d="M0 42Q80 33 160 42T320 42 480 42 640 42 800 42"/>
-                  <path id="ferry-wake" d="M0 56Q100 70 200 56T400 56 600 56 800 56"/>
-                </defs>
-                <g class="ferry-swell"><use href="#ferry-swell"/><use href="#ferry-swell" x="800"/></g>
-                <g class="ferry-ripple"><use href="#ferry-ripple"/><use href="#ferry-ripple" x="800"/></g>
-                <g class="ferry-wake"><use href="#ferry-wake"/><use href="#ferry-wake" x="800"/></g>
-              </svg>
-            </div>
+            <svg id="rainier-loader-scene" class="ferry-scene" viewBox="0 0 780 210"
+                 preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+              <defs>
+                <linearGradient id="rainier-sky" x2="0" y2="1">
+                  <stop stop-color="var(--palette-panel)"/>
+                  <stop offset=".57" stop-color="#4a4264"/>
+                  <stop offset="1" stop-color="#9a6e7e"/>
+                </linearGradient>
+                <radialGradient id="rainier-horizon-glow">
+                  <stop stop-color="#ffd2ad" stop-opacity=".91"/>
+                  <stop offset=".44" stop-color="#efaf9d" stop-opacity=".62"/>
+                  <stop offset="1" stop-color="#e5a2aa" stop-opacity="0"/>
+                </radialGradient>
+                <linearGradient id="rainier-slope" x2=".2" y2="1">
+                  <stop stop-color="#7885a8"/>
+                  <stop offset="1" stop-color="var(--palette-land)"/>
+                </linearGradient>
+                <linearGradient id="rainier-snow" x2="0" y2="1">
+                  <stop stop-color="#f7d7d1"/>
+                  <stop offset="1" stop-color="var(--palette-detail)"/>
+                </linearGradient>
+                <linearGradient id="rainier-cloud-light" x2="1" y2=".18">
+                  <stop stop-color="#8588ad" stop-opacity=".85"/>
+                  <stop offset=".52" stop-color="#c1a3bd"/>
+                  <stop offset="1" stop-color="#f2bcaa" stop-opacity=".88"/>
+                </linearGradient>
+                <linearGradient id="rainier-water" x2="0" y2="1">
+                  <stop stop-color="#65738c"/>
+                  <stop offset="1" stop-color="var(--palette-water)"/>
+                </linearGradient>
+                <path id="rainier-snowcap" d="M307 88 332 75 349 62 370 53 384 55 396 50 410 51 421 56
+                  432 57 444 66 460 77 480 89 456 84 444 77 434 76 442 96 420 84 411 73 399 78
+                  396 89 382 81 367 94 372 77 357 80 340 87 348 74Z"/>
+              </defs>
+
+              <path fill="url(#rainier-sky)" d="M0 0H780V157H0Z"/>
+              <ellipse cx="508" cy="124" rx="295" ry="111" fill="url(#rainier-horizon-glow)"/>
+              <g fill="var(--palette-accent)">
+                <path class="rainier-star" d="M224 24q0 3 3 3-3 0-3 3 0-3-3-3 3 0 3-3Z"/>
+                <circle class="rainier-star" cx="333" cy="29" r="1"/>
+                <circle class="rainier-star" cx="470" cy="19" r="1.3"/>
+                <circle class="rainier-star" cx="596" cy="40" r=".9"/>
+                <path class="rainier-star" d="M654 20q0 3 3 3-3 0-3 3 0-3-3-3 3 0 3-3Z"/>
+              </g>
+
+              <path fill="url(#rainier-slope)" d="M115 152 191 135 237 118 272 108 307 88 332 75 349 62
+                370 53 384 55 396 50 410 51 421 56 432 57 444 66 460 77 480 89 503 99 528 114
+                564 126 609 141 671 153Z"/>
+              <path fill="#b8aadd" opacity=".32" d="M396 52 413 70 453 102 498 122 558 141 613 150
+                533 141 482 126 445 121 412 98 401 80 387 66Z"/>
+              <path fill="var(--palette-water)" opacity=".49" d="M368 67 341 95 305 115 286 132 244 142
+                180 151 449 151 402 134 354 125 329 126 354 107 366 88 383 72Z"/>
+              <use href="#rainier-snowcap" fill="url(#rainier-snow)"/>
+              <path fill="#fce8e1" opacity=".64" d="m349 62 21-9 14 2 12-5 14 1 11 5 11 1 12 9-18-5
+                -14 2-14-7-15 7-14-5Z"/>
+              <use class="rainier-alpenglow" href="#rainier-snowcap" fill="#ffbd9d"/>
+
+              <g fill="url(#rainier-cloud-light)">
+                <path class="rainier-cloud rainier-cloud-upper" d="M77 77C107 75 115 55 147 53
+                  171 33 215 34 239 52 263 44 292 48 308 59 330 38 366 36 390 48 411 36 443 42 454 59 476 59 491 68 497 75
+                  443 82 407 82 374 84 266 75 210 81 154 87 110 81 77 77Z"/>
+                <path class="rainier-cloud rainier-cloud-east" d="M324 102C339 91 358 83 379 87
+                  395 65 431 60 459 78 480 66 516 65 539 81 567 68 603 69 624 82
+                  652 71 686 79 702 95 723 94 739 103 749 109 683 112 643 107 594 111
+                  524 117 470 111 428 114 383 116 348 109 324 102Z"/>
+                <path class="rainier-cloud rainier-cloud-low" d="M38 122C73 119 82 105 109 103
+                  131 82 176 82 201 103 223 91 256 93 277 105 304 94 336 97 354 110
+                  383 103 417 110 432 124 394 132 356 125 317 131 252 138 184 129 136 133
+                  96 135 62 130 38 122Z"/>
+              </g>
+
+              <path fill="var(--palette-land)" d="M0 138Q71 124 143 137T261 148Q331 139 395 146
+                T552 145Q635 138 710 130T780 132V157H0Z"/>
+              <path fill="var(--palette-panel)" opacity=".62" d="M0 152 110 149 155 150H198V145H210V149H229
+                L232 130 228 126H224L226 123H232L234 120H235L237 123H242L245 126H240L237 130 240 150
+                H256V143H267V147H274V138H283V141H290V131H300V138H308V125H319V134H327V130H339V136H349
+                V142H357V137H369V146H380V143H391V150H439V148H461V151L562 149 657 145 780 150V157H0Z"/>
+              <path fill="url(#rainier-water)" d="M0 155H780V210H0Z"/>
+              <path stroke="#e8b7bb" opacity=".34" d="M0 155.5H780"/>
+              <g class="rainier-wave rainier-wave-far" fill="#eaccd0" opacity=".28">
+                <path d="M155 160 229 159 278 161 202 162ZM365 159Q462 156 565 158L614 160
+                  507 161 539 163 449 163 473 161ZM394 166 513 165 562 167 483 168Z"/>
+              </g>
+              <g class="rainier-wave rainier-wave-near" fill="#a9d1d8" opacity=".27">
+                <path d="M0 180Q95 173 184 178L106 180 132 182 0 185ZM165 196 264 191 336 193 288 195
+                  302 197 216 199ZM370 180 460 177 524 180 471 182ZM507 199 604 196 685 198 614 201
+                  632 202 564 203ZM631 178 704 174 780 176V180L700 181Z"/>
+              </g>
+              <g class="ferry-departure">
+                <g class="ferry-vessel">
+                  <path d="M211 184q68-6 141-3l-16 3-68 1-36 2Z" fill="#b1cbdd" opacity=".44"/>
+                  <path d="M245 173h112l-9 10q-3 3-12 3h-71q-10 0-15-6Z" fill="var(--palette-surface)"/>
+                  <path d="M245 173h112l-3 4H247Z" fill="#b4c7d9"/>
+                  <path d="M257 173v-8h84l5 8Zm9-8 4-7h58l5 7Z" fill="#e9d9d4"/>
+                  <path d="M279 158v-5h6v5m26 0v-5h6v5" fill="var(--palette-land)"/>
+                  <path d="M268 168h5m5 0h5m5 0h5m5 0h5m5 0h5m5 0h5m5 0h5" stroke="#595470" stroke-width="2"/>
+                  <circle cx="351" cy="174.5" r="1.25" fill="#ffdab4"/>
+                </g>
+              </g>
+            </svg>
             <div class="signal-scope">
               <div class="signal-icons">
                 <span id="signal-tavily" class="signal-icon" role="img" aria-label="Tavily" title="Tavily" hidden>

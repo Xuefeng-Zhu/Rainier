@@ -5,7 +5,7 @@ import { createDepartureScenarios, departureLabel, firstOffset, lastOffset, stat
 import { setupSoundEffects } from "./sound-effects.js";
 import { shareBriefCard } from "./share-card.js";
 import { numberTicker } from "./number-ticker.js";
-import { createFerryProgress, playFerryLoader } from "./ferry-lottie.js";
+import { createFerryProgress } from "./ferry-progress.js";
 
 const $ = (id) => document.getElementById(id);
 const form = $("trip-form");
@@ -23,8 +23,7 @@ const verdict = $("verdict");
 const verdictCard = verdict.closest(".verdict-card");
 const tripOutput = $("trip-output");
 const loading = $("loading");
-const ferryVisual = $("sailing-ferry");
-const ferryProgress = createFerryProgress(ferryVisual);
+const ferryProgress = createFerryProgress($("sailing-ferry"));
 const generativeProgram = $("generative-program");
 const generativeAnnouncement = $("generative-announcement");
 const showTripWeather = createWeatherScene($("weather-scene"));
@@ -685,7 +684,6 @@ async function checkTrip(trip, sample = false) {
   $("checking-time").textContent = "0 s elapsed";
   signals.reset(sample, !$("demo-mode").hidden);
   loading.hidden = false;
-  const stopFerry = playFerryLoader(ferryVisual, reducedMotion);
   tripOutput.scrollIntoView({ behavior: scrollBehavior() });
   const progressTimer = setInterval(() => {
     $("checking-time").textContent = `${Math.floor((performance.now() - started) / 1000)} s elapsed`;
@@ -735,7 +733,6 @@ async function checkTrip(trip, sample = false) {
     $("error").focus({ preventScroll: true });
     tripOutput.scrollIntoView({ behavior: scrollBehavior() });
   } finally {
-    stopFerry();
     clearInterval(progressTimer);
     controls.forEach((control) => { control.disabled = false; });
     checking = false;

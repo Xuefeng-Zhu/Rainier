@@ -24,7 +24,7 @@ def webkit():
 
 
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
-def test_mobile_loading_fallback_and_result_order(webkit, motion):
+def test_mobile_mountain_loader_and_result_order(webkit, motion):
     page = webkit.new_page(
         viewport={"width": 390, "height": 740}, is_mobile=True, has_touch=True,
         reduced_motion=motion,
@@ -36,7 +36,6 @@ def test_mobile_loading_fallback_and_result_order(webkit, motion):
     page.route(f"{ORIGIN}/api/health", lambda route: route.fulfill(json={"ok": True}))
     page.route(f"{ORIGIN}/api/radar", lambda route: pending.append(route))
     page.route(f"{ORIGIN}/api/brief-ui", lambda route: route.fulfill(status=503))
-    page.route("https://esm.sh/@lottiefiles/dotlottie-web@*", lambda route: route.abort())
     response = {
         "checked_at": "7:30 AM PT",
         "brief": {
@@ -89,15 +88,21 @@ def test_mobile_loading_fallback_and_result_order(webkit, motion):
         page.locator("#submit").click()
         ferry = page.locator("#sailing-ferry")
         playwright.expect(ferry).to_be_visible()
+        scene = ferry.locator("svg#rainier-loader-scene")
+        playwright.expect(scene).to_be_visible()
+        assert scene.bounding_box()["height"] == 150
+        assert scene.locator(".rainier-cloud").first.evaluate("el => getComputedStyle(el).opacity") == (
+            "0" if motion == "reduce" else "1"
+        )
+        assert scene.locator(".ferry-vessel").evaluate("el => getComputedStyle(el).animationName") == (
+            "none" if motion == "reduce" else "ferry-glide"
+        )
         progress_bar = page.locator("#checking-progress")
         playwright.expect(progress_bar).to_have_js_property("value", 0)
         playwright.expect(page.locator("#ferry-step-count")).to_have_text("0 / 5")
         playwright.expect(page.locator(".ferry-route > span")).to_have_text(["Bainbridge", "Seattle"])
-        assert ferry.locator(".ferry-swell").evaluate("el => getComputedStyle(el).animationName") == (
-            "none" if motion == "reduce" else "ferry-water-drift"
-        )
-        assert ferry.evaluate("el => getComputedStyle(el, '::before').animationName") == (
-            "none" if motion == "reduce" else "checking-shimmer"
+        assert scene.locator(".rainier-wave-near").evaluate("el => getComputedStyle(el).animationName") == (
+            "none" if motion == "reduce" else "rainier-wave-drift"
         )
         playwright.expect(page.locator("#signal-status")).to_be_visible()
         playwright.expect(page.locator("#results")).to_be_hidden()
@@ -109,6 +114,10 @@ def test_mobile_loading_fallback_and_result_order(webkit, motion):
         }
         page.evaluate("""() => {
             window.sourceTransfers = 0;
+            window.alpenglowPulses = 0;
+            document.querySelector('.rainier-alpenglow').addEventListener('animationstart', () => {
+                window.alpenglowPulses++;
+            });
             new MutationObserver(records => {
                 for (const record of records) {
                     for (const node of record.addedNodes) {
@@ -123,6 +132,7 @@ def test_mobile_loading_fallback_and_result_order(webkit, motion):
         )
 
         playwright.expect(page.locator("#verdict")).to_have_text("WAIT")
+        assert page.evaluate("window.alpenglowPulses") == (0 if motion == "reduce" else 1)
         playwright.expect(page.locator("#headline")).to_have_text("Review your trip")
         playwright.expect(page.locator("#trip-brief #advice")).to_have_text("Check schedules.")
         assert page.locator("#results > *").evaluate_all("nodes => nodes.map(node => node.id || node.className)") == [
@@ -275,7 +285,6 @@ def test_mobile_what_if_sound_and_share(webkit):
         path=PUBLIC / (route.request.url.removeprefix(ORIGIN).strip("/") or "index.html"),
     ))
     page.route(f"{ORIGIN}/api/health", lambda route: route.fulfill(json={"ok": True}))
-    page.route("https://esm.sh/@lottiefiles/dotlottie-web@*", lambda route: route.abort())
     forecast = {
         "label": "Bainbridge", "time": "2026-12-12T07:00:00-08:00",
         "gust_mph": 40, "temp_f": 46, "summary": "Windy", "source_url": "https://api.weather.gov/forecast",
