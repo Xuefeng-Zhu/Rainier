@@ -68,8 +68,8 @@ export function renderConditions(container, brief, sourceLink) {
     link.setAttribute("aria-label", title);
     return link;
   };
-  const sections = [eventCard(dom, brief.events, citation), weatherStrip(dom, brief.weather, citation),
-    hazardCard(dom, brief.hazards, citation)].filter(Boolean);
+  // Departure weather lives in the Explore your route (departure comparison) card.
+  const sections = [eventCard(dom, brief.events, citation), hazardCard(dom, brief.hazards, citation)].filter(Boolean);
   container.replaceChildren(...sections);
   container.hidden = !sections.length;
 }

@@ -371,7 +371,7 @@ def test_mobile_what_if_sound_and_share(webkit):
         playwright.expect(page.locator("#map-context")).to_be_visible()
         playwright.expect(page.locator("#trip-copy")).to_contain_text("8:10 AM")
         playwright.expect(page.locator("#plan-b-recommended")).to_be_visible()
-        playwright.expect(page.locator(".weather-summary")).to_have_text("Mostly cloudy")
+        playwright.expect(page.locator("#weather-layer .weather-strip")).to_have_count(0)
         playwright.expect(page.locator("body")).to_have_attribute("data-weather", "overcast")
         playwright.expect(page.locator("body")).not_to_have_attribute("data-weather-night", "")
         playwright.expect(page.locator(".event-row")).to_have_count(1)
