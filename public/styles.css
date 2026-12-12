@@ -136,13 +136,7 @@ strong, b { font-weight: 600; }
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 9px;
-  border-radius: 4px 4px 2px 2px;
-  background: var(--route-light);
-  color: var(--surface);
-  font-size: .95rem;
 }
-.departure-board ul { padding: 0 5px; }
 .departure-board li {
   display: flex;
   flex-wrap: wrap;
@@ -300,8 +294,7 @@ strong, b { font-weight: 600; }
 .journey-actions button:hover, .secondary:hover { border-color: var(--accent); }
 
 .plan-b { margin-top: 12px; }
-.plan-b > .mono { color: var(--accent); font-size: .76rem; }
-.plan-b h2 { color: var(--ink); font-size: clamp(1.2rem, 3.4vw, 1.55rem); }
+#plan-b-route { margin-top: 6px; color: var(--ink); font-size: clamp(1.2rem, 3.4vw, 1.55rem); }
 #plan-b-why { margin-top: 5px; color: var(--muted); font-size: .94rem; }
 #plan-b-leave-by { margin-top: 9px; white-space: normal; }
 #plan-b-steps { padding-left: 1.35em; list-style: decimal; }
@@ -317,8 +310,6 @@ strong, b { font-weight: 600; }
   font-size: .82rem;
 }
 
-.brief-details { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 12px; }
-.brief-details .disclosure-panel { margin-top: 0; }
 .deep-dive { margin-top: 12px; }
 #deep-dive-status:not(:empty) { margin-top: 7px; color: var(--muted); font-size: .83rem; }
 .deep-dive-findings, #deep-dive-report { margin-top: 8px; padding: 8px 12px; border-left: 1px solid var(--rule); }
@@ -750,7 +741,6 @@ strong, b { font-weight: 600; }
 @keyframes map-draw { from { stroke-dashoffset: 1; } }
 
 .updates { margin-top: 20px; }
-.updates h2 { font-size: 1.32rem; }
 .monitor { margin-top: 3px; color: var(--muted); font-size: .75rem; }
 .monitor.badge { width: fit-content; margin-top: 6px; color: var(--marker, var(--muted)); }
 .alert-list { margin-top: 9px; padding: 0 10px; }
@@ -1258,7 +1248,6 @@ number-ticker { font-variant-numeric: tabular-nums; white-space: nowrap; }
 }
 .what-if { padding: 15px 17px; margin-bottom: 12px; }
 .what-if-heading, .departure-offsets { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.what-if h2 { color: var(--muted); font-size: .92rem; }
 #departure-time { color: var(--ink); font-size: clamp(1.3rem, 5vw, 1.75rem); font-weight: 700; }
 #verdict-chip { transition: color .25s ease, background-color .25s ease; }
 .departure-slider {

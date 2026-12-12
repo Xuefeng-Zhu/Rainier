@@ -374,12 +374,12 @@ function renderSources(sources, changed) {
 
 function renderTrace({ trace: steps = [], tavily_capabilities: capabilities = [], monitor, demo_mode: demo }) {
   const trace = $("trace");
-  trace.hidden = !steps.length && !capabilities.length;
+  const monitorSources = monitor?.sources ?? [];
+  trace.hidden = !steps.length && !capabilities.length && !monitorSources.length;
   trace.open = false;
   $("trace-capabilities").replaceChildren();
   for (const name of capabilities) addTavilyBadge($("trace-capabilities"), name, demo);
 
-  const monitorSources = monitor?.sources ?? [];
   const monitorStatus = {
     baseline: ["Baseline saved", "info"], changed: ["Changed", "warn"],
     unchanged: ["Unchanged", "ok"], unavailable: ["Unavailable", "cancel"],
@@ -424,7 +424,7 @@ function resetDeepDive() {
   deepDiveRequest = null;
   deepDiveResume = null;
   $("deep-dive-button").disabled = false;
-  $("deep-dive-button").textContent = "Deep dive (Tavily Research)";
+  $("deep-dive-button").textContent = "Run Tavily Research";
   $("deep-dive-status").textContent = "";
   for (const id of ["deep-dive-findings", "deep-dive-report"]) {
     $(id).replaceChildren();
@@ -462,7 +462,7 @@ $("deep-dive-button").addEventListener("click", async () => {
         return;
       }
       if (deepDiveResume) {
-        button.textContent = "Continue deep dive (Tavily Research)";
+        button.textContent = "Continue Tavily Research";
         addTavilyBadge($("trace-capabilities"), "Research", false);
         $("trace").hidden = false;
       }
@@ -754,6 +754,7 @@ async function checkTrip(trip, sample = false) {
   latestResult = null;
   resetDeepDive();
   resetGenerativeView();
+  $("brief-details").open = false;
   generativeView.open = false;
   lastRequestedTrip = trip;
   lastRequestedSample = sample;
