@@ -1,0 +1,171 @@
+/* Puget Sound Overcast palette: slate-blue water, evergreen shoreline, warm ferry light. */
+:root {
+  --palette-surface: #14232d;
+  --palette-ink: #f1f8fa;
+  --palette-muted: #bed3da;
+  --palette-accent: #a8d6ec;
+  --palette-rule: #acd5e361;
+  --palette-highlight: #c2e7f21a;
+  --palette-glass: #36535de6;
+  --palette-panel: #233b48;
+  --palette-raised: #315261;
+  --palette-control: #162b36;
+  --palette-detail: #94d7b8;
+  --palette-land: #285444;
+  --palette-water: #2b536b;
+  --scene-top: #213645;
+  --scene-sky: #344d5be8;
+  --scene-horizon: #42616cc4;
+  --scene-light: #C99D6C61;
+  --scene-water: #1d4c5340;
+  --accent-ink: #142a39;
+  --accent-hover: #ffedcf;
+  --accent-disabled: #e0c6a4;
+  --route-light: #FFE2B8;
+  --route-alternate: #A8D6EC;
+}
+
+/* Injected after public/styles.css for the mobile palette previews. */
+:root {
+  --surface: var(--palette-surface);
+  --ink: var(--palette-ink);
+  --muted: var(--palette-muted);
+  --accent: var(--palette-accent);
+  --rule: var(--palette-rule);
+  --glass-gradient: linear-gradient(150deg, var(--palette-glass), var(--palette-panel) 85%);
+  --panel-gradient: linear-gradient(150deg, var(--palette-panel), var(--palette-control) 88%);
+  --light-shadow: color-mix(in srgb, var(--ink) 8%, transparent);
+  --deep-shadow: color-mix(in srgb, var(--surface) 50%, #000);
+}
+.scene {
+  background-image:
+    linear-gradient(180deg, var(--scene-top) 1%, var(--scene-sky) 18%, var(--scene-horizon) 43%,
+      var(--scene-light) 65%, var(--scene-water) 75%, var(--surface) 100%),
+    url("/puget-sound-ferry.webp");
+}
+.hero { text-shadow: 0 2px 18px var(--deep-shadow); }
+.trip-copy, .generated-coverage-number, .sound-map-trip { color: var(--ink); }
+.brand-symbol, summary:hover, .generated-bar { background: var(--palette-highlight); }
+
+.frosted {
+  background: var(--glass-gradient);
+  border-color: var(--rule);
+  box-shadow: 0 9px 24px #0005, inset 0 1px var(--light-shadow);
+}
+.hero[data-state] .trip-copy, .stat {
+  border-color: var(--rule);
+  background: var(--palette-control);
+}
+.stat.tone-warn, .stat.tone-cancel, .stat.tone-ok {
+  background: color-mix(in srgb, var(--marker) 16%, var(--palette-control));
+}
+.trip-controls input, .trip-form button, .secondary, .journey-actions button {
+  background: var(--palette-control);
+}
+.trip-controls input { border-color: var(--rule); }
+.trip-form .primary { background: var(--route-light); color: var(--accent-ink); }
+.trip-form .primary:hover:not(:disabled) { background: var(--accent-hover); }
+.trip-form .primary:disabled { background-color: var(--accent-disabled); }
+
+.disclosure-panel { background: var(--palette-panel); }
+.timeline li:not(:last-child)::before { border-color: var(--rule); }
+.generative-view {
+  background: radial-gradient(ellipse at 12% 0%, var(--palette-panel), transparent 50%), var(--surface);
+}
+.generative-view[data-state="loading"] #generative-status { color: var(--muted); }
+.generative-view[data-state="loading"] #generative-status::before {
+  background-image: linear-gradient(90deg, var(--palette-detail), var(--accent), var(--palette-detail));
+  box-shadow: 0 0 9px var(--palette-rule);
+}
+.generated-controls {
+  background: var(--panel-gradient);
+  box-shadow: inset 0 1px var(--light-shadow);
+}
+.generated-controls button, .generated-controls select { background: var(--palette-control); }
+.generated-controls [aria-selected="true"] { background: var(--marker-bg); }
+.generated-card .tone-info { --marker: var(--palette-detail); --marker-bg: var(--palette-highlight); }
+.generated-panel {
+  background: var(--panel-gradient);
+  border-color: var(--rule);
+  box-shadow: inset 0 1px var(--light-shadow), 0 7px 18px #0004;
+}
+.generated-status-ring {
+  background: radial-gradient(ellipse at 24% 33%, var(--marker-bg), transparent 70%), var(--palette-panel);
+  border-color: color-mix(in srgb, var(--marker) 43%, transparent);
+}
+.generated-gauge, .generated-time-axis, .generated-axis-plot .generated-now-pin[data-outside] {
+  background: var(--palette-control);
+}
+.generated-gauge-readout .mono, .generated-time-key, .generated-bars .mono { color: var(--muted); }
+.coverage-missing { stroke: var(--muted) !important; }
+.generated-time-axis, .generated-track { border-color: var(--rule); }
+.generated-axis-line {
+  background: linear-gradient(90deg, var(--palette-raised), var(--muted), var(--palette-raised));
+}
+.generated-now-pin { background: var(--palette-detail); }
+.generated-axis-plot .generated-now-pin[data-outside] { border-color: var(--palette-detail); }
+.generated-departure-pin { background: var(--accent); box-shadow: 0 0 6px var(--rule); }
+.generated-track li::before { box-shadow: 0 0 0 3px var(--palette-panel); }
+.generated-bar i + i { border-color: var(--palette-control); }
+.generated-plan {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: linear-gradient(138deg, color-mix(in srgb, var(--warn) 10%, var(--palette-panel)), var(--palette-control) 78%);
+}
+.generated-source-grid li { border-color: var(--rule); background: var(--panel-gradient); }
+
+.sound-map { border-color: var(--rule); background: var(--palette-control); }
+.sound-map-heading { background: linear-gradient(110deg, var(--palette-raised), var(--palette-panel)); }
+.sound-map-heading .mono, .sound-map-legend { color: var(--muted); }
+.sound-map-stage { border-color: var(--rule); }
+.sound-map-stage pattern[id$="-grid"] path { fill: none !important; stroke: var(--muted) !important; }
+.sound-map-stage [id$="-land"] stop:first-child { stop-color: var(--palette-land) !important; }
+.sound-map-stage [id$="-land"] stop:last-child {
+  stop-color: color-mix(in srgb, var(--palette-land) 72%, var(--surface)) !important;
+}
+.sound-map-stage [id$="-water"] stop:first-child { stop-color: var(--palette-water) !important; }
+.sound-map-stage [id$="-water"] stop:last-child {
+  stop-color: color-mix(in srgb, var(--palette-water) 55%, var(--surface)) !important;
+}
+.sound-map-stage [fill$="-land)"], .sound-map-stage path[fill$="-water)"] {
+  stroke: color-mix(in srgb, var(--muted) 66%, var(--palette-land)) !important;
+}
+.sound-map-crossings { stroke: var(--muted) !important; }
+.sound-map-places text { fill: var(--ink) !important; stroke: var(--surface) !important; }
+.sound-map-places circle { fill: var(--muted) !important; stroke: var(--surface) !important; }
+.sound-map-places circle[data-route="true"] {
+  fill: var(--route-light) !important;
+  filter: drop-shadow(0 0 3px var(--route-light));
+}
+.sound-map-water-labels, .sound-map-compass { fill: var(--ink) !important; }
+.sound-map-compass circle { fill: var(--palette-control) !important; stroke: var(--muted) !important; }
+.sound-map-primary {
+  stroke: var(--route-light) !important;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--route-light) 70%, transparent));
+}
+.sound-map-alternate {
+  stroke: var(--route-alternate) !important;
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--route-alternate) 60%, transparent));
+}
+.sound-map-legend span::before { border-color: var(--route-light); }
+.sound-map-legend .legend-alternate::before { border-color: var(--route-alternate); }
+.sound-map-legend .legend-incident::before { background: var(--warn); }
+.sound-map-marker button span { border-color: var(--surface); color: var(--surface); }
+.sound-map-tooltip { border-color: var(--rule); background: var(--palette-control); box-shadow: 0 6px 18px #0008; }
+
+.checking-panel { background: radial-gradient(ellipse at 50% 0%, var(--palette-highlight), transparent 60%), var(--glass-gradient); }
+.radar {
+  border-color: var(--rule);
+  background: radial-gradient(circle at 50% 26%, var(--palette-raised), var(--palette-control) 72%);
+  box-shadow: 0 0 26px var(--palette-highlight), inset 0 0 20px var(--surface);
+}
+.radar-sweep {
+  background: conic-gradient(from 40deg, transparent 0 278deg, var(--palette-highlight) 278deg,
+    var(--rule) 359deg, var(--accent) 360deg);
+}
+.radar-grid { color: var(--rule); }
+.radar-blip { fill: var(--palette-detail); }
+.error { border-color: color-mix(in srgb, var(--cancel) 42%, transparent); }
+
+@media (prefers-reduced-transparency: reduce) {
+  .generative-view, .generated-controls { background: var(--palette-panel); }
+}
