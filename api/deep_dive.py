@@ -16,7 +16,7 @@ from tavily import TavilyClient
 
 from api.radar import DEFAULT_MODEL, PT, SOURCES, Brief, RadarError, demo_mode, departure_time
 
-BUDGET_SECONDS = 40
+BUDGET_SECONDS = 95
 POLL_SECONDS = 2
 RESUME_SECONDS = 300
 logger = logging.getLogger(__name__)

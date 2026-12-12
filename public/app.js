@@ -426,6 +426,7 @@ function resetDeepDive() {
   }
 }
 
+let deepDiveAutoResumes = 0;
 $("deep-dive-button").addEventListener("click", async () => {
   if (!latestResult || deepDiveRequest) return;
   const resumeToken = deepDiveResume;
@@ -448,6 +449,12 @@ $("deep-dive-button").addEventListener("click", async () => {
     if (deepDiveRequest !== controller) return;
     if (!response.ok) {
       deepDiveResume = response.headers.get("X-Radar-Research-Resume") || (response.status === 429 && resumeToken);
+      if (deepDiveResume && response.status === 504 && (deepDiveAutoResumes = (deepDiveAutoResumes || 0) + 1) <= 2) {
+        deepDiveRequest = null; button.disabled = false;
+        status.textContent = "Tavily Research is still digging. Continuing…";
+        setTimeout(() => $("deep-dive-button").click(), 300);
+        return;
+      }
       if (deepDiveResume) {
         button.textContent = "Continue deep dive (Tavily Research)";
         addTavilyBadge($("trace-capabilities"), "Research", false);
@@ -455,6 +462,7 @@ $("deep-dive-button").addEventListener("click", async () => {
       }
       throw new Error(response.status === 429 ? rateLimitMessage(response) : result.detail);
     }
+    deepDiveAutoResumes = 0;
     const sources = new Map(result.sources.map((source) => [source.number, source]));
     const citation = (number) => {
       const source = sources.get(number);
