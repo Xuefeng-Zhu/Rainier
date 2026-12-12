@@ -1,12 +1,18 @@
-import { createElement as h, useEffect, useState } from "https://esm.sh/react@19.2.9?target=es2022";
+// OpenUI Lang 1.3.0 supports progressive rendering, custom component libraries, typed
+// action callbacks, reactive $variables, conditional expressions and bound form inputs.
+// Tabs and dusk-glass theming come from our components and CSS. The host sends follow-ups
+// to Claude and uses mergeStatements to apply edits to the mounted renderer.
+// https://www.openui.com/docs/openui-lang/interactivity
+// https://github.com/thesysdev/openui/blob/fa0fc41/packages/react-lang/src/exports.ts
+import { createContext, createElement as h, useContext, useEffect, useId, useState } from "https://esm.sh/react@19.2.9?target=es2022";
 import { createRoot } from "https://esm.sh/react-dom@19.2.9/client?target=es2022&deps=react@19.2.9";
-import { createLibrary, createParser, defineComponent, Renderer } from "https://esm.sh/@openuidev/react-lang@1.3.0?target=es2022&deps=react@19.2.9,react-dom@19.2.9,zod@4.1.12,@openuidev/lang-core@1.3.0";
+import { createLibrary, createParser, defineAction, defineComponent, mergeStatements, reactive, Renderer, useIsStreaming, useStateField, useTriggerAction } from "https://esm.sh/@openuidev/react-lang@1.3.0?target=es2022&deps=react@19.2.9,react-dom@19.2.9,zod@4.1.12,@openuidev/lang-core@1.3.0";
 import { z } from "https://esm.sh/zod@4.1.12/v4?target=es2022";
 
-import { SoundMapView, useReducedMotion } from "./sound-map.js";
+import { SoundMapView } from "./sound-map.js";
 
 const verdicts = {
-  clear: ["Clear", "ok", .33], watch: ["Watch", "warn", .66], disrupted: ["Disrupted", "cancel", 1],
+  clear: ["Clear", "ok"], watch: ["Watch", "warn"], disrupted: ["Disrupted", "cancel"],
 };
 const severityLevels = {
   info: ["Info", "info"], minor: ["Minor", "warn"], major: ["Major", "cancel"],
@@ -68,12 +74,13 @@ function formatClock(minutes) {
   return `${Math.floor(clock / 60) % 12 || 12}:${String(clock % 60).padStart(2, "0")} ${clock < 720 ? "AM" : "PM"}`;
 }
 
-function TimeAxis({ departure, timed }) {
-  const [now, setNow] = useState(() => pacificClock.format(new Date()));
+function TimeAxis({ departure, timed, sample }) {
+  const [now, setNow] = useState(() => sample ? "7:30 AM" : pacificClock.format(new Date()));
   useEffect(() => {
+    if (sample) return;
     const id = setInterval(() => setNow(pacificClock.format(new Date())), 15000);
     return () => clearInterval(id);
-  }, []);
+  }, [sample]);
   const center = departure?.[1] ?? incidentClock(now);
   const radius = Math.min(720, Math.max(60,
     ...timed.map(({ time }) => Math.ceil(Math.abs(offsetFrom(time, center)) / 30) * 30)));
@@ -82,47 +89,65 @@ function TimeAxis({ departure, timed }) {
   const displayTimes = [...new Set(timed.map(({ time }) => time))];
   return h("div", { className: "generated-time-axis" },
     h("div", { className: "generated-time-key" },
-      h("span", null, h("i", { className: "generated-now-pin" }), `Now · ${now} PT`),
+      h("span", null, h("i", { className: "generated-now-pin" }), `${sample ? "Sample check" : "Now"} · ${now} PT`),
       departure && h("span", null, h("i", { className: "generated-departure-pin" }), `Departure · ${departure[0]}`)),
     h("div", { className: "generated-axis-plot", "aria-hidden": true },
       h("div", { className: "generated-axis-line" }),
       h("i", { className: "generated-now-pin", style: { left: position(nowOffset) },
         "data-outside": nowOffset < -radius ? "before" : nowOffset > radius ? "after" : undefined }),
       departure && h("i", { className: "generated-departure-pin", style: { left: "50%" } }),
-      displayTimes.map((time, index) => {
+      displayTimes.map((time) => {
         const group = timed.filter((item) => item.time === time);
         const severity = ["major", "minor", "info"].find((level) => group.some((item) => item.severity === level));
         return h("i", { key: time, className: "generated-axis-incident tone-" + severityLevels[severity][1],
-          style: { left: position(offsetFrom(time, center)), "--pin-delay": `${index * 120}ms` },
+          style: { left: position(offsetFrom(time, center)) },
           title: group.map((item) => label(item.title, 130)).join(" · ") });
       })),
     h("div", { className: "generated-axis-times mono", "aria-hidden": true },
       h("span", null, formatClock(center - radius)), h("span", null, formatClock(center + radius))));
 }
 
-function ConfidenceNumber({ confidence }) {
-  const reducedMotion = useReducedMotion();
-  const [value, setValue] = useState(0);
-  useEffect(() => {
-    if (reducedMotion || !confidence) return;
-    const start = performance.now();
-    let frame;
-    const count = (now) => {
-      const progress = Math.min(1, (now - start) / 1050);
-      setValue(Math.round(confidence * (1 - (1 - progress) ** 3)));
-      if (progress < 1) frame = requestAnimationFrame(count);
-    };
-    frame = requestAnimationFrame(count);
-    return () => cancelAnimationFrame(frame);
-  }, [confidence, reducedMotion]);
-  return h("strong", { className: "generated-confidence-number", "aria-hidden": true },
-    confidence === null ? "—" : `${reducedMotion ? confidence : value}%`);
+const officialFeeds = [
+  ["wsf", "WSF"], ["soundtransit", "Sound Transit"], ["metro", "Metro"], ["wsdot_news", "WSDOT"],
+];
+const actionLabels = {
+  plan: "Review Plan B", departure: "Review later departure",
+  explain: "Explain this alert", coverage: "Review source checks",
+};
+const detailKinds = {
+  plan: ["route", "directions"], departure: ["departure", "advice"],
+  explain: ["incident", "timing"], coverage: ["official", "sources"],
+};
+const FollowUpContext = createContext(null);
+const allowedOffsets = [15, 30];
+const tabs = [["map", "Map"], ["timeline", "Timeline"], ["sources", "Sources"]];
+const BriefAction = defineAction({
+  name: "BriefAction",
+  params: z.object({ kind: z.enum(Object.keys(actionLabels)), index: z.number().int().min(0).max(11) }),
+});
+
+function CoverageRing({ feeds, available, streaming, onClick }) {
+  return h("button", { type: "button", className: "generated-gauge", onClick, "aria-disabled": streaming,
+    "aria-label": `View sources. ${available} of ${feeds.length} official pages available` },
+    h("svg", { viewBox: "0 0 160 160", "aria-hidden": true },
+      feeds.map(({ id, ok }, i) => h("circle", { key: id, cx: 80, cy: 80, r: 65, pathLength: 100,
+        className: ok ? "coverage-available" : "coverage-missing", strokeDasharray: "20 80",
+        transform: `rotate(${-81 + 90 * i} 80 80)` }))),
+    h("span", { className: "generated-gauge-readout", "aria-hidden": true },
+      h("strong", { className: "generated-coverage-number" }, `${available}/${feeds.length}`),
+      h("span", { className: "mono" }, "Official pages")));
 }
 
-function briefLibrary({ brief, sources = [], trip = "", snapshot = {} }, citations) {
-  const [verdict, tone, sweep] = verdicts[brief.status];
+function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_sample: sample }, citations) {
+  const [verdict, tone] = verdicts[brief.status];
   const plan = brief.status === "clear" ? null : brief.plan_b;
   const departure = tripDeparture(trip);
+  const offsets = allowedOffsets.filter((minutes) => departure && departure[1] + minutes < 1440);
+  const feeds = officialFeeds.map(([id, name]) => ({
+    id, name, ok: sources.some((source) => source.id === id && source.ok),
+  }));
+  const available = feeds.filter(({ ok }) => ok).length;
+  const missing = feeds.filter(({ ok }) => !ok).map(({ name }) => name);
   const define = (name, schema, component) => defineComponent({
     name, props: z.object(schema), description: name, component,
   });
@@ -140,33 +165,29 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {} }, citatio
     stops: z.array(z.string().trim().min(1).max(100)).max(5),
     modes: z.array(z.enum(travelModes)).max(4),
     indexes: incidentIndexes,
+    route: reactive(z.enum(["primary", "plan"])),
   }, ({ props }) => {
+    const route = useStateField("route", props.route);
     const tripText = trip.toLowerCase();
     const { stops, modes } = props;
     const valid = stops.length >= 2 && stops.length === modes.length + 1 &&
       stops.every((stop) => tripText.includes(stop.toLowerCase()));
-    return h(SoundMapView, { trip, stops: valid ? stops : [], modes: valid ? modes : [],
-      incidents: incidents(props.indexes), plan, citation, label });
+    return h(SoundMapView, { trip, stops: valid ? stops : [],
+      incidents: incidents(props.indexes), plan, route, citation, label });
   });
 
-  const StatusRing = define("StatusRing", {}, () => {
-    const available = sources.filter(({ ok }) => ok).length;
-    const confidence = sources.length ? Math.round(100 * available / sources.length) : null;
+  const StatusRing = define("StatusRing", {
+    pane: reactive(z.enum(["map", "timeline", "sources"])),
+  }, ({ props }) => {
+    const pane = useStateField("pane", props.pane);
+    const streaming = useIsStreaming();
     return h("section", { className: "generated-panel generated-status-ring tone-" + tone },
-      h("div", { className: "generated-gauge", style: { "--gauge-end": 100 - 75 * sweep } },
-        h("svg", { viewBox: "0 0 160 160", "aria-hidden": true },
-          h("circle", { className: "generated-gauge-ticks", cx: 80, cy: 80, r: 76, pathLength: 100 }),
-          h("circle", { className: "generated-gauge-track", cx: 80, cy: 80, r: 65, pathLength: 100 }),
-          h("circle", { className: "generated-gauge-value", cx: 80, cy: 80, r: 65, pathLength: 100 })),
-        h("div", { className: "generated-gauge-readout" },
-          h(ConfidenceNumber, { confidence }),
-          h("span", { className: "sr-only" }, confidence === null ? "Source confidence unavailable" : `${confidence}% source confidence`),
-          h("span", { className: "mono", "aria-hidden": true }, "Source confidence"))),
+      h(CoverageRing, { feeds, available, streaming, onClick: () => { if (!streaming) pane.setValue("sources"); } }),
       h("div", { className: "generated-ring-copy" },
         h("p", { className: "mono generated-verdict" }, verdict),
         h("h3", null, label(brief.headline)),
-        h("p", { className: "generated-caption" }, sources.length
-          ? `${available} of ${sources.length} source checks available` : "No source checks reported"),
+        h("p", { className: "generated-caption" }, `${available} of ${feeds.length} official pages available`),
+        missing.length > 0 && h("p", { className: "generated-caption" }, `Unavailable: ${missing.join(", ")}`),
         brief.status === "clear" && stepList(brief.advice)));
   });
 
@@ -197,7 +218,7 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {} }, citatio
         citation(item.source_url, "Source ↗"));
     };
     return panel("generated-timeline", "Incident timeline",
-      h(TimeAxis, { departure, timed }),
+      h(TimeAxis, { departure, timed, sample }),
       timed.length > 0 && h("ol", { className: "generated-track" }, timed.map(row)),
       untimed.length > 0 && h("p", { className: "generated-caption" }, "Other incident timing"),
       untimed.length > 0 && h("ul", { className: "generated-track" }, untimed.map(row)),
@@ -221,11 +242,11 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {} }, citatio
       h("ul", { className: "generated-impact-legend" }, Object.entries(severityLevels).reverse()
         .map(([severity, [title, itemTone]]) => h("li", { key: severity, className: "tone-" + itemTone },
           h("i", { className: "generated-dot", "aria-hidden": true }), title))),
-      h("ul", { className: "generated-bars" }, modes.map(({ mode, levels, total }, i) =>
+      h("ul", { className: "generated-bars" }, modes.map(({ mode, levels, total }) =>
         h("li", { key: mode },
           h("span", { className: "mono" }, mode),
           h("div", { className: "generated-bar", "aria-hidden": true },
-            h("div", { style: { "--bar-delay": `${i * 95}ms` } },
+            h("div", null,
               levels.map(({ severity, count }) => count > 0 && h("i", {
                 key: severity, className: "tone-" + severityLevels[severity][1],
                 style: { flexBasis: `${100 * count / maximum}%` },
@@ -262,8 +283,8 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {} }, citatio
       feeds.length > 0 && h("p", { className: "generated-caption" }, `${live} of ${feeds.length} checks available`),
       h("ul", { className: "generated-source-grid" },
         feeds.map((source) => {
-          const [state, sourceTone] = source.ok ? ["Verified", "ok"]
-            : Object.hasOwn(snapshot, source.id) ? ["Stale", "warn"] : ["Unavailable", "cancel"];
+          const [state, sourceTone] = source.ok ? ["Available", "ok"]
+            : Object.hasOwn(snapshot, source.id) ? ["Previously checked", "warn"] : ["Unavailable", "cancel"];
           const name = label(source.name ?? source.id, 110);
           const [title] = name.split(" · ", 1);
           return h("li", { key: source.id, className: "tone-" + sourceTone },
@@ -271,7 +292,8 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {} }, citatio
               h("i", { className: "generated-dot", "aria-hidden": true }), state,
               source.ok && h("svg", { className: "generated-source-check", viewBox: "0 0 16 16", "aria-hidden": true },
                 h("path", { d: "m3 8 3 3 7-7", pathLength: 1 }))),
-            citation(source.url, name) ?? h("span", { title: name }, title));
+            citation(source.url, name) ?? h("span", { title: name }, title),
+            !source.ok && Object.hasOwn(snapshot, source.id) && h("span", null, "Unavailable now"));
         }),
         Array.from(extra, ([url, name]) => {
           const link = citation(url, name);
@@ -281,18 +303,110 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {} }, citatio
       !feeds.length && !extra.size && h("p", { className: "generated-caption" }, "No sources in this brief."));
   });
 
+  const ActionButton = define("ActionButton", { action: BriefAction.ref }, ({ props }) => {
+    const streaming = useIsStreaming();
+    const trigger = useTriggerAction();
+    const { kind, index } = props.action?.steps?.[0]?.params ?? {};
+    if (!Object.hasOwn(actionLabels, kind) || (kind === "departure" && !offsets.length) ||
+        (kind === "plan" && !plan) || (kind === "explain" && !brief.disruptions[index])) return null;
+    return h("button", { type: "button", "aria-disabled": streaming,
+      onClick: () => { if (!streaming) trigger(actionLabels[kind], undefined, props.action); } },
+      actionLabels[kind]);
+  });
+
+  const Detail = define("Detail", { kind: z.enum(Object.values(detailKinds).flat()) }, ({ props }) => {
+    const action = useContext(FollowUpContext);
+    if (!action || !detailKinds[action.kind].includes(props.kind)) return null;
+    const incident = brief.disruptions[action.index];
+    switch (props.kind) {
+      case "route":
+        return h("p", null, h("strong", null, label(plan.route, 150)), " ", label(plan.why, 220));
+      case "directions":
+        return h("div", null, stepList(plan.steps),
+          citation(plan.citations[0], "Plan B source ↗"));
+      case "departure":
+        return h("p", null, h("strong", null, `${departure[0]} → ${formatClock(departure[1] + action.offset)}`),
+          " · Preview only. Check the operator for sailing availability.");
+      case "advice":
+        return h("div", null, h("p", null, "Advice from your original check"), stepList(brief.advice));
+      case "incident":
+        return h("p", null, h("strong", null, label(incident.title, 130)), " ", label(incident.summary, 220));
+      case "timing":
+        return h("div", null, h("p", null, [incident.where, incident.when, incident.alternative]
+          .filter(Boolean).map((text) => label(text, 130)).join(" · ")), citation(incident.source_url, "Alert source ↗"));
+      case "official":
+        return h("p", null, `${available} of ${feeds.length} official pages available.`,
+          missing.length > 0 && ` Unavailable: ${missing.join(", ")}.`);
+      case "sources":
+        return h("p", null, "Open Sources to see links and whether each page was available.");
+    }
+  });
+
+  const FollowUpResult = define("FollowUpResult", { details: z.array(Detail.ref).max(2) },
+    ({ props, renderNode }) => {
+      const action = useContext(FollowUpContext);
+      return action && props.details.length > 0 && panel("generated-reply", actionLabels[action.kind],
+        ...props.details.map((detail, i) => h("div", { className: "generated-reply-detail",
+          key: `${action.sequence}-${i}` }, renderNode(detail))));
+    });
+
   const children = [SoundMap, StatusRing, IncidentTimeline, ImpactChart, AdviceSteps, PlanSteps, SourceGrid];
-  const Card = define("Card", { children: z.array(z.union(children.map((child) => child.ref))).max(7) },
-    ({ props, renderNode }) => h("div", { className: "generated-card", "data-verdict": brief.status },
-      renderNode(props.children)));
-  return createLibrary({ root: "Card", components: [Card, ...children] });
+  const Card = define("Card", {
+    children: z.array(z.union(children.map((child) => child.ref))).max(7),
+    buttons: z.array(ActionButton.ref).max(4),
+    pane: reactive(z.enum(["map", "timeline", "sources"])),
+    offset: reactive(z.union([z.literal(15), z.literal(30)])),
+    reply: FollowUpResult.ref,
+  }, ({ props, renderNode }) => {
+    const id = useId();
+    const pane = useStateField("pane", props.pane);
+    const offset = useStateField("offset", props.offset);
+    const streaming = useIsStreaming();
+    const busy = streaming && props.pane == null;
+    const active = pane.value ?? "map";
+    const minutes = offsets.includes(offset.value) ? offset.value : offsets[0];
+    const visibleTabs = tabs.filter(([key]) => key !== "timeline" || brief.status !== "clear");
+    const inPane = (node, key) => key === "sources" ? node.typeName === "SourceGrid"
+      : key === "timeline" ? ["IncidentTimeline", "ImpactChart"].includes(node.typeName)
+        : ["SoundMap", "PlanSteps", "AdviceSteps"].includes(node.typeName);
+    return h("div", { className: "generated-card tone-" + tone, "data-verdict": brief.status },
+      !busy && h("div", { className: "generated-controls" },
+        h("div", { className: "generated-tabs", role: "tablist", "aria-label": "Trip details",
+          onKeyDown: (event) => {
+            const position = visibleTabs.findIndex(([key]) => key === active);
+            const count = visibleTabs.length;
+            const target = { ArrowLeft: (position + count - 1) % count,
+              ArrowRight: (position + 1) % count, Home: 0, End: count - 1 }[event.key];
+            if (target === undefined) return;
+            event.preventDefault();
+            pane.setValue(visibleTabs[target][0]);
+            document.getElementById(`${id}-tab-${visibleTabs[target][0]}`)?.focus();
+          },
+        }, visibleTabs.map(([key, title]) => h("button", { key, type: "button", role: "tab",
+          id: `${id}-tab-${key}`, "aria-selected": active === key, tabIndex: active === key ? 0 : -1,
+          "aria-controls": `${id}-pane-${key}`, onClick: () => pane.setValue(key) }, title))),
+        offsets.length > 0 && props.offset != null && h("label", { className: "generated-offset-input" },
+          "Try a later departure", h("select", { value: minutes, disabled: streaming, onChange: (event) => offset.setValue(Number(event.target.value)) },
+            offsets.map((n) => h("option", { key: n, value: n }, `${formatClock(departure[1] + n)} (+${n} min)`)))),
+        props.buttons?.length > 0 && h("div", { className: "generated-actions", role: "group", "aria-label": "Ask about this trip" },
+          renderNode(props.buttons))),
+      props.reply && renderNode(props.reply),
+      (props.children ?? []).filter((node) => node.typeName === "StatusRing").map((node) =>
+        h("div", { key: node.typeName, className: "generated-verdict-slot" }, renderNode(node))),
+      visibleTabs.map(([key]) => h("div", { key, className: `generated-pane generated-pane-${key}`,
+        role: "tabpanel", id: `${id}-pane-${key}`, "aria-labelledby": `${id}-tab-${key}`, hidden: active !== key },
+        (props.children ?? []).filter((node) => inPane(node, key)).map((node) =>
+          h("div", { key: node.typeName, className: "generated-panel-slot", "data-panel": node.typeName }, renderNode(node))))));
+  });
+  return createLibrary({ root: "Card", components: [Card, ...children, ActionButton, FollowUpResult, Detail],
+    actions: [BriefAction] });
 }
 
-async function* briefEvents(result, signal) {
+async function* briefEvents(body, signal) {
   const response = await fetch("/api/brief-ui", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(result),
+    body: JSON.stringify(body),
     signal,
   });
   if (!response.ok || !response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
@@ -308,8 +422,9 @@ async function* briefEvents(result, signal) {
       pending += value;
       const events = pending.split("\n\n");
       pending = events.pop();
+      if (pending.length > 96000) throw new Error("Brief event is too long");
       for (const event of events) {
-        if (!event.startsWith("data: ")) throw new Error("Invalid brief event");
+        if (event.length > 96000 || !event.startsWith("data: ")) throw new Error("Invalid brief event");
         const data = JSON.parse(event.slice(6));
         if (data.done === true) return;
         if (typeof data.text !== "string") throw new Error("Invalid brief text");
@@ -322,39 +437,171 @@ async function* briefEvents(result, signal) {
   }
 }
 
-export async function renderBriefUI(container, result, citations, signal, onFailure) {
+const MAX_PROGRAM = 16000;
+const visualRefs = "(?:map|status|alternate|timeline|impact|advice|sources)";
+const buttonRefs = "(?:plan|later|explain|coverage)";
+const refs = (name) => String.raw`\[\s*(?:${name}(?:\s*,\s*${name})*)?\s*\]`;
+const numbers = refs("(?:[0-9]|1[01])");
+const strings = refs(String.raw`"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"`);
+const initialRules = {
+  root: new RegExp(String.raw`^Card\(${refs(visualRefs)},\s*${refs(buttonRefs)},\s*\$pane,\s*\$offset,\s*reply\)$`),
+  map: new RegExp(String.raw`^SoundMap\(${strings},\s*${strings},\s*${numbers},\s*\$route\)$`),
+  status: /^StatusRing\(\$pane\)$/,
+  "$pane": /^"map"$/,
+  "$offset": /^30$/,
+  "$route": /^"primary"$/,
+  alternate: /^PlanSteps\(\)$/,
+  timeline: new RegExp(String.raw`^IncidentTimeline\(${numbers}\)$`),
+  impact: new RegExp(String.raw`^ImpactChart\(${numbers}\)$`),
+  advice: /^AdviceSteps\(\)$/,
+  sources: /^SourceGrid\(\)$/,
+  plan: /^ActionButton\(@BriefAction\("plan",\s*0\)\)$/,
+  later: /^ActionButton\(@BriefAction\("departure",\s*0\)\)$/,
+  explain: /^ActionButton\(@BriefAction\("explain",\s*(?:[0-9]|1[01])\)\)$/,
+  coverage: /^ActionButton\(@BriefAction\("coverage",\s*0\)\)$/,
+  reply: /^FollowUpResult\(\[\]\)$/,
+};
+
+function checkedStatements(text, rules, first) {
+  const entries = new Map();
+  for (const line of text.trim().split("\n")) {
+    if (!line.trim()) continue;
+    const match = /^(\$?[a-z]+)\s*=\s*(.+)$/.exec(line.trim());
+    if (!match || !Object.hasOwn(rules, match[1]) || !rules[match[1]].test(match[2]) ||
+        entries.has(match[1]) || (entries.size === 0 && match[1] !== first)) {
+      throw new Error("OpenUI statement is outside the registered layout");
+    }
+    entries.set(match[1], match[2]);
+  }
+  return entries;
+}
+
+export async function renderBriefUI(container, result, citations, signal, callbacks) {
   signal.throwIfAborted();
   const library = briefLibrary(result, citations);
-  const fail = () => queueMicrotask(onFailure);
+  const parser = createParser(library.toJSONSchema(), library.root);
+  const fail = () => queueMicrotask(callbacks.onFailure);
   const root = createRoot(container, { onCaughtError: fail, onUncaughtError: fail });
   signal.addEventListener("abort", () => root.unmount(), { once: true });
 
-  let response = "";
-  let streamedLength = 0;
-  function render(response, isStreaming) {
-    root.render(h(Renderer, {
-      response, library, isStreaming,
-      onError: (errors) => {
-        if (!isStreaming && errors.length) fail();
-      },
-    }));
+  let base = "";
+  let committed = "";
+  let committedAction = null;
+  let inFlight = false;
+  let sequence = 0;
+
+  function render(response, isStreaming, action = null) {
+    root.render(h(FollowUpContext.Provider, { value: action },
+      h(Renderer, {
+        response, library, isStreaming, onAction, publishObservability: false,
+        onError: (errors) => {
+          if (!isStreaming && errors.some((error) => error.severity !== "warning")) fail();
+        },
+      })));
   }
 
-  for await (const text of briefEvents(result, signal)) {
+  function validate(response) {
+    const { root: card, meta } = parser.parse(response);
+    if (response.length > MAX_PROGRAM || card?.typeName !== "Card" || !card.props.children?.length ||
+        meta.incomplete || meta.unresolved.length || meta.orphaned.length || meta.errors.length) {
+      throw new Error("Invalid OpenUI brief");
+    }
+    return card;
+  }
+
+  async function stream(body, onProgram) {
+    let buffer = "";
+    let streamedLength = 0;
+    for await (const text of briefEvents(body, signal)) {
+      signal.throwIfAborted();
+      buffer += text;
+      if (buffer.length > MAX_PROGRAM) throw new Error("OpenUI brief is too long");
+      const lastLine = buffer.lastIndexOf("\n") + 1;
+      if (lastLine > streamedLength) {
+        streamedLength = lastLine;
+        onProgram(buffer.slice(0, lastLine));
+      }
+    }
     signal.throwIfAborted();
-    response += text;
-    if (response.length > 16000) throw new Error("OpenUI brief is too long");
-    const lastLine = response.lastIndexOf("\n") + 1;
-    if (lastLine > streamedLength) {
-      streamedLength = lastLine;
-      render(response.slice(0, lastLine), true);
+    return buffer;
+  }
+
+  async function onAction({ type, params, formState }) {
+    if (type !== "BriefAction" || !committed || inFlight || signal.aborted) return;
+    const { kind, index } = params;
+    if (!Object.hasOwn(actionLabels, kind)) return;
+    const action = { kind, previous: committed };
+    if (kind === "plan" && (!result.brief.plan_b || result.brief.status === "clear")) return;
+    if (kind === "explain") {
+      if (!Number.isInteger(index) || index < 0 || !result.brief.disruptions[index]) return;
+      action.index = index;
+    }
+    if (kind === "departure") {
+      const departure = tripDeparture(result.trip);
+      const offset = formState?.$offset;
+      if (!departure) return;
+      action.offset = allowedOffsets.includes(offset) && departure[1] + offset < 1440 ? offset : 15;
+      if (departure[1] + action.offset >= 1440) return;
+    }
+
+    sequence++;
+    const previewAction = { kind, index: action.index, offset: action.offset, sequence };
+    const detail = new RegExp(`^Detail\\("(${detailKinds[kind].join("|")})"\\)$`);
+    const rules = { reply: /^FollowUpResult\(\[lead,\s*support\]\)$/, lead: detail, support: detail };
+    inFlight = true;
+    callbacks.onFollowUpStart();
+    render(committed, true, committedAction);
+    try {
+      const patch = await stream({ brief: result.brief, trip: result.trip, action }, (program) => {
+        const statements = checkedStatements(program, rules, "reply");
+        callbacks.onProgress({ count: statements.size, component: statements.size > 1 ? "Detail" : "FollowUpResult" });
+        if (statements.size > 1) render(mergeStatements(base, program), true, previewAction);
+      });
+      const statements = checkedStatements(patch, rules, "reply");
+      if (statements.size !== 3 || statements.get("lead") === statements.get("support")) {
+        throw new Error("Invalid OpenUI follow-up");
+      }
+      const updated = mergeStatements(base, patch);
+      validate(updated);
+      committed = updated;
+      committedAction = previewAction;
+      render(committed, false, committedAction);
+      callbacks.onComplete(committed);
+    } catch (error) {
+      if (!signal.aborted) {
+        render(committed, false, committedAction);
+        callbacks.onFollowUpError(error);
+      }
+    } finally {
+      inFlight = false;
     }
   }
-  signal.throwIfAborted();
-  const { root: card, meta } = createParser(library.toJSONSchema(), library.root).parse(response);
-  if (card?.typeName !== "Card" || !card.props.children?.length ||
-      meta.incomplete || meta.unresolved.length || meta.orphaned.length || meta.errors.length) {
-    throw new Error("Invalid OpenUI brief");
+
+  const body = { brief: result.brief, trip: result.trip };
+  const program = await stream(body, (partial) => {
+    const statements = checkedStatements(partial, initialRules, "root");
+    const parsed = parser.parse(partial);
+    const last = Array.from(statements.values()).at(-1);
+    callbacks.onProgress({ count: parsed.meta.statementCount, component: /^([A-Z]\w*)\(/.exec(last)?.[1] });
+    render(partial, true);
+  });
+  const statements = checkedStatements(program, initialRules, "root");
+  const card = validate(program);
+  const required = ["map", "status", "sources", "$pane", "$offset", "$route", "reply", "later", "coverage"];
+  if (result.brief.status !== "clear") {
+    required.push("timeline", "advice");
+    if (result.brief.disruptions.length) required.push("impact");
   }
-  render(response, false);
+  if (result.brief.status !== "clear" && result.brief.plan_b) required.push("alternate", "plan");
+  if (result.brief.disruptions.length) required.push("explain");
+  const panels = card.props.children.map(({ typeName }) => typeName);
+  const buttons = card.props.buttons?.map(({ statementId }) => statementId) ?? [];
+  if (required.some((name) => !statements.has(name)) || new Set(panels).size !== panels.length ||
+      new Set(buttons).size !== buttons.length ||
+      statements.has("explain") && !result.brief.disruptions[Number(statements.get("explain").match(/(\d+)\)\)$/)[1])]) {
+    throw new Error("OpenUI brief is missing required content or has duplicate controls");
+  }
+  base = committed = program;
+  render(committed, false);
+  callbacks.onComplete(committed);
 }

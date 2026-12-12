@@ -59,6 +59,7 @@
           <button type="button" data-trip="West Seattle → downtown Seattle">West Seattle → Downtown</button>
           <button type="button" data-trip="Fauntleroy → Vashon ferry">Fauntleroy → Vashon</button>
         </div>
+        <button id="demo-trip" class="secondary" type="button" hidden>Try a simulated disruption</button>
       </form>
 
       <p id="announcement" class="sr-only" role="status"></p>
@@ -81,28 +82,7 @@
             <circle class="radar-blip" cx="92" cy="117" r="3"/>
           </svg>
         </div>
-        <ol id="checking-steps" class="checking-steps" aria-label="Trip check progress" role="list">
-          <li>
-            <span class="checking-marker" aria-hidden="true"></span>
-            <span class="checking-step-status sr-only"></span>
-            <span class="checking-step-label">Reading ferry bulletins (WSF)</span>
-          </li>
-          <li>
-            <span class="checking-marker" aria-hidden="true"></span>
-            <span class="checking-step-status sr-only"></span>
-            <span class="checking-step-label">Checking Sound Transit &amp; Metro alerts</span>
-          </li>
-          <li>
-            <span class="checking-marker" aria-hidden="true"></span>
-            <span class="checking-step-status sr-only"></span>
-            <span class="checking-step-label">Scanning local news with Tavily</span>
-          </li>
-          <li>
-            <span class="checking-marker" aria-hidden="true"></span>
-            <span class="checking-step-status sr-only"></span>
-            <span class="checking-step-label">Claude is writing your brief</span>
-          </li>
-        </ol>
+        <p id="checking-time" aria-hidden="true">0 s elapsed</p>
       </div>
       <div id="results" hidden>
         <section class="journey frosted" aria-labelledby="journey-title">
@@ -134,16 +114,24 @@
               <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
             </summary>
             <div class="generative-body">
-              <p id="generative-status" role="status" hidden></p>
+              <p id="generative-status" hidden></p>
+              <p id="generative-announcement" class="sr-only" role="status"></p>
               <button id="generative-retry" class="secondary" type="button" hidden>Retry Generative view</button>
               <div id="generative-content"></div>
+              <details id="generative-program" hidden>
+                <summary>How this was built</summary>
+                <pre></pre>
+              </details>
             </div>
           </details>
           <details id="trace" class="disclosure-panel" hidden>
             <summary>
               <span class="summary-label">
                 <svg class="icon" aria-hidden="true"><use href="#icon-trace"></use></svg>
-                <span id="trace-title">How Claude checked</span>
+                <span>
+                  <span>Completed checks</span>
+                  <span id="trace-summary"></span>
+                </span>
               </span>
               <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
             </summary>

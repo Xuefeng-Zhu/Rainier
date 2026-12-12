@@ -5,7 +5,8 @@ const form = $("trip-form");
 const tripInput = $("trip");
 const submitButton = $("submit");
 const presets = Array.from(form.querySelectorAll("[data-trip]"));
-const controls = [tripInput, submitButton, ...presets];
+const demoTripButton = $("demo-trip");
+const controls = [tripInput, submitButton, demoTripButton, ...presets];
 const snapshotKey = "seattle-ferry-bridge-radar.snapshot";
 const generativeView = $("generative-view");
 const generativeStatus = $("generative-status");
@@ -14,8 +15,8 @@ const generativeRetry = $("generative-retry");
 const verdict = $("verdict");
 const hero = verdict.closest(".hero");
 const loading = $("loading");
-const checkingSteps = Array.from($("checking-steps").children);
-const radarBlips = Array.from(loading.querySelectorAll(".radar-blip"));
+const generativeProgram = $("generative-program");
+const generativeAnnouncement = $("generative-announcement");
 
 const verdicts = {
   clear: ["Clear", "ok"],
@@ -43,9 +44,11 @@ const severity = { major: 2, minor: 1, info: 0 };
 
 let snapshot = {};
 let lastRequestedTrip = "";
+let lastRequestedSample = false;
 let previousDisruptions = new Set();
 let previousTrip = "";
 let checking = false;
+let loadingExit = null;
 let receivedBrief = false;
 let latestResult = null;
 let generativeRequest = null;
@@ -102,8 +105,13 @@ function resetGenerativeView() {
   generativeRequest = null;
   generativeReady = false;
   generativeStatus.hidden = true;
+  generativeAnnouncement.textContent = "";
+  generativeProgram.hidden = true;
+  generativeProgram.open = false;
+  generativeProgram.querySelector("pre").textContent = "";
   generativeRetry.hidden = true;
   generativeView.removeAttribute("data-state");
+  generativeView.removeAttribute("data-composing");
 }
 
 async function generateBrief() {
@@ -112,19 +120,29 @@ async function generateBrief() {
   const request = new AbortController();
   generativeRequest = request;
   generativeRetry.hidden = true;
-  generativeView.dataset.state = "loading";
-  generativeStatus.textContent = result.demo_mode ? "Streaming from Claude… (demo)" : "Streaming from Claude…";
-  generativeStatus.hidden = false;
-
-  const fallback = (error) => {
-    if (generativeRequest !== request) return;
-    resetGenerativeView();
+  const author = result.demo_mode ? "Demo layout" : "Claude";
+  const start = (message) => {
+    generativeView.dataset.state = "loading";
+    generativeStatus.textContent = message;
+    generativeStatus.hidden = false;
+    generativeAnnouncement.textContent = message;
+  };
+  const unavailable = (error, message) => {
     generativeView.dataset.state = "error";
     const response = error?.cause;
     generativeStatus.textContent = response?.status === 429
       ? "Too many requests from this connection. " + rateLimitMessage(response)
-      : "The generated brief is temporarily unavailable. Your trip advice is above.";
+      : message;
+    generativeAnnouncement.textContent = generativeStatus.textContent;
     generativeStatus.hidden = false;
+  };
+  generativeView.setAttribute("data-composing", "");
+  start(`${author} · Building your brief…`);
+
+  const fallback = (error) => {
+    if (generativeRequest !== request) return;
+    resetGenerativeView();
+    unavailable(error, "The generated brief is temporarily unavailable. Your trip advice is above.");
     generativeRetry.hidden = false;
   };
 
@@ -136,12 +154,25 @@ async function generateBrief() {
       ...(result.brief.plan_b?.citations ?? []),
     ];
     const citations = new Map(urls.map((url) => [url, safeUrl(url)]));
-    await renderBriefUI(generativeContent, result, citations, request.signal, fallback);
-    if (generativeRequest === request) {
-      generativeReady = true;
-      generativeView.removeAttribute("data-state");
-      generativeStatus.hidden = true;
-    }
+    await renderBriefUI(generativeContent, result, citations, request.signal, {
+      onFailure: fallback,
+      onFollowUpStart: () => start(`${author} · Updating your brief…`),
+      onFollowUpError: (error) => unavailable(error, "Couldn’t update this brief. Try the action again."),
+      onProgress: ({ count, component }) => {
+        generativeStatus.textContent = [author, `${count} statement${count === 1 ? "" : "s"}`, component]
+          .filter(Boolean).join(" · ");
+      },
+      onComplete: (program) => {
+        if (generativeRequest !== request) return;
+        generativeReady = true;
+        generativeProgram.querySelector("pre").textContent = program.trim();
+        generativeProgram.hidden = false;
+        generativeView.removeAttribute("data-state");
+        generativeView.removeAttribute("data-composing");
+        generativeStatus.hidden = true;
+        generativeAnnouncement.textContent = "Generated brief ready.";
+      },
+    });
   } catch (error) {
     fallback(error);
   }
@@ -261,13 +292,15 @@ function renderUpdates(result, trip, entries) {
   stats.push([mine ? `${mine} on your route` : "Route looks clean", mine ? (brief.status === "disrupted" ? "cancel" : "warn") : "ok"]);
   if (others.length) stats.push([`${others.length} elsewhere`, ""]);
   const live = sources.filter((source) => source.ok).length;
-  stats.push([`${live}/${sources.length} sources live`, live === sources.length ? "" : "warn"]);
+  stats.push([`${live}/${sources.length} sources available`, live === sources.length ? "" : "warn"]);
   if (!firstCheck && changed.length) stats.push([`${changed.length} changed`, "warn"]);
   $("hero-stats").replaceChildren(...stats.map(([text, tone]) => element("li", "stat" + (tone ? " tone-" + tone : ""), text)));
   $("hero-stats").hidden = false;
 
-  previousTrip = trip;
-  previousDisruptions = new Set(entries.map(({ item }) => disruptionKey(item)));
+  if (!result.demo_sample) {
+    previousTrip = trip;
+    previousDisruptions = new Set(entries.map(({ item }) => disruptionKey(item)));
+  }
 }
 
 function renderSources(sources, changed) {
@@ -282,11 +315,19 @@ function renderSources(sources, changed) {
   }));
 }
 
-function renderTrace(steps, demoMode) {
+function renderTrace(steps) {
   const trace = $("trace");
   trace.hidden = !steps.length;
   trace.open = false;
-  $("trace-title").textContent = demoMode ? "How Sound Check checked" : "How Claude checked";
+  const summary = {
+    check_official_sources: (n) => `${n}/4 official pages`,
+    search_local_news: (n) => `News search (${n})`,
+    extract_page: (n) => `Read page (${n})`,
+    find_alternatives: (n) => `Alternate search (${n})`,
+    submit_brief: () => "Claude brief",
+  };
+  $("trace-summary").textContent = steps.map((step) =>
+    summary[step.tool]?.(step.result_count) ?? step.tool).join(" → ");
   $("trace-steps").replaceChildren(...steps.map((step) => {
     const row = element("li");
     const marker = element("span", "timeline-icon");
@@ -329,11 +370,12 @@ function renderBrief(result, trip) {
   const changedSources = new Set(result.changed);
   const entries = brief.disruptions.map((item) => ({
     item,
-    tag: disruptionTag(item, changedSources, trip === previousTrip),
+    tag: disruptionTag(item, changedSources, !result.demo_sample && trip === previousTrip),
   })).sort((a, b) => Number(a.tag === "RESOLVED") - Number(b.tag === "RESOLVED")
     || Number(b.item.affects_user) - Number(a.item.affects_user)
     || severity[b.item.severity] - severity[a.item.severity]);
 
+  $("demo-mode").textContent = result.demo_sample ? "Simulated trip" : "Demo mode";
   $("demo-mode").hidden = !demoMode;
   $("checked-date").textContent = date || "";
   $("checked-time").textContent = time;
@@ -347,29 +389,14 @@ function renderBrief(result, trip) {
   $("advice").replaceChildren(...brief.advice.map((step) => element("li", "", step)));
   renderPlanB(brief.plan_b);
   renderUpdates(result, trip, entries);
-  renderTrace(result.trace || [], demoMode);
+  renderTrace(result.trace || []);
   renderSources(result.sources, result.changed);
   latestResult = { ...result, trip };
   $("results").hidden = false;
   $("announcement").textContent = "";
 }
 
-function showCheckingStep(activeStep) {
-  checkingSteps.forEach((step, index) => {
-    const state = index < activeStep ? "done" : index === activeStep ? "current" : "pending";
-    step.dataset.state = state;
-    if (state === "current") step.setAttribute("aria-current", "step");
-    else step.removeAttribute("aria-current");
-    step.querySelector(".checking-step-status").textContent =
-      state === "done" ? "Complete: " : state === "pending" ? "Pending: " : "";
-    if (radarBlips[index]) radarBlips[index].dataset.state = state;
-  });
-  if (activeStep < checkingSteps.length) {
-    $("announcement").textContent = checkingSteps[activeStep].querySelector(".checking-step-label").textContent;
-  }
-}
-
-async function checkTrip(trip) {
+async function checkTrip(trip, sample = false) {
   if (checking || !trip) return;
 
   checking = true;
@@ -377,6 +404,7 @@ async function checkTrip(trip) {
   resetGenerativeView();
   generativeView.open = false;
   lastRequestedTrip = trip;
+  lastRequestedSample = sample;
   controls.forEach((control) => { control.disabled = true; });
   $("error").hidden = true;
   $("results").hidden = true;
@@ -386,33 +414,42 @@ async function checkTrip(trip) {
   verdict.className = "";
   verdict.textContent = "Checking your trip…";
   $("trip-copy").textContent = trip;
-  let activeStep = 0;
-  showCheckingStep(activeStep);
+  const started = performance.now();
+  loadingExit = null;
+  loading.classList.remove("checking-complete");
+  $("announcement").textContent = "Checking your trip.";
+  $("checking-time").textContent = "0 s elapsed";
   loading.hidden = false;
-  // The radar API returns its trace with the completed brief.
+  loading.inert = false;
   const progressTimer = setInterval(() => {
-    activeStep += 1;
-    showCheckingStep(activeStep);
-    if (activeStep === checkingSteps.length - 1) clearInterval(progressTimer);
-  }, 3500);
+    $("checking-time").textContent = `${Math.floor((performance.now() - started) / 1000)} s elapsed`;
+  }, 1000);
 
   try {
     const response = await fetch("/api/radar", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ trip, prev: loadSnapshot() }),
+      body: JSON.stringify(sample ? { trip, demo_sample: true } : { trip, prev: loadSnapshot() }),
     }).catch(() => {
       throw new Error("Check your connection, then try again.");
     });
     if (!response.ok) throw new Error("Try again in a moment.", { cause: response });
     const result = await response.json();
     clearInterval(progressTimer);
-    showCheckingStep(checkingSteps.length);
+    loading.style.setProperty("--loader-top", `${loading.offsetTop}px`);
     loading.classList.add("checking-complete");
-    await Promise.allSettled(loading.getAnimations().map((animation) => animation.finished));
-    loading.hidden = true;
+    loading.inert = true;
+    const outgoing = loading.getAnimations()[0];
+    loadingExit = outgoing;
+    if (outgoing) {
+      outgoing.finished.then(() => {
+        if (loadingExit === outgoing) loading.hidden = true;
+      }, () => {});
+    } else {
+      loading.hidden = true;
+    }
     renderBrief(result, trip);
-    saveSnapshot(result.snapshot);
+    if (!sample) saveSnapshot(result.snapshot);
     receivedBrief = true;
     verdict.focus();
   } catch (error) {
@@ -435,7 +472,6 @@ async function checkTrip(trip) {
     $("error").focus();
   } finally {
     clearInterval(progressTimer);
-    loading.classList.remove("checking-complete");
     controls.forEach((control) => { control.disabled = false; });
     checking = false;
   }
@@ -462,7 +498,7 @@ for (const preset of presets) {
 for (const id of ["recheck", "retry"]) {
   $(id).addEventListener("click", () => {
     tripInput.value = lastRequestedTrip;
-    checkTrip(lastRequestedTrip);
+    checkTrip(lastRequestedTrip, lastRequestedSample);
   });
 }
 
@@ -473,9 +509,19 @@ $("edit-trip").addEventListener("click", (event) => {
   tripInput.select();
 });
 
+demoTripButton.addEventListener("click", () => {
+  const { trip } = demoTripButton.dataset;
+  tripInput.value = trip;
+  checkTrip(trip, true);
+});
+
 fetch("/api/health")
   .then((response) => response.ok ? response.json() : null)
   .then((health) => {
     if (health && !receivedBrief) $("demo-mode").hidden = !health.demo_mode;
+    if (health?.demo_trip) {
+      demoTripButton.dataset.trip = health.demo_trip;
+      demoTripButton.hidden = false;
+    }
   })
   .catch(() => { /* A trip check can report a connection error. */ });

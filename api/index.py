@@ -11,10 +11,10 @@ from collections import defaultdict, deque
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from api.brief_ui import stream_brief_ui
-from api.radar import Brief, RadarError, demo_mode, radar
+from api.brief_ui import FollowUp, stream_brief_ui
+from api.radar import DEMO_TRIP, Brief, RadarError, demo_disruption, demo_mode, radar
 
 app = FastAPI(title="Sound Check", description="Puget Sound commute radar")
 
@@ -59,20 +59,43 @@ def rate_limit(request: Request) -> None:
 class RadarRequest(BaseModel):
     trip: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
     prev: dict[str, str] | None = Field(default=None, max_length=20)
+    demo_sample: bool = False
 
 
 class BriefUIRequest(BaseModel):
     brief: Brief
     trip: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
+    action: FollowUp | None = None
+
+    @model_validator(mode="after")
+    def validate_action(self) -> "BriefUIRequest":
+        action = self.action
+        if action is None:
+            return self
+        if action.kind == "plan" and (not self.brief.plan_b or self.brief.status == "clear"):
+            raise ValueError("No alternate crossing in this brief")
+        if action.kind == "explain":
+            if action.index is None or action.index >= len(self.brief.disruptions):
+                raise ValueError("Choose an incident from this brief")
+        elif action.index is not None:
+            raise ValueError("Only an alert explanation accepts an incident index")
+        if (action.kind == "departure") != (action.offset is not None):
+            raise ValueError("Only a departure follow-up requires an offset")
+        return self
 
 
 @app.get("/api/health")
 def health() -> dict:
-    return {"ok": True, "demo_mode": demo_mode()}
+    enabled = demo_mode()
+    return {"ok": True, "demo_mode": enabled, **({"demo_trip": DEMO_TRIP} if enabled else {})}
 
 
 @app.post("/api/radar", dependencies=[Depends(rate_limit)])
 def check_trip(request: RadarRequest) -> dict:
+    if request.demo_sample:
+        if not demo_mode() or request.trip != DEMO_TRIP:
+            raise HTTPException(status_code=422, detail="The simulated trip is unavailable.")
+        return demo_disruption()
     try:
         return radar(request.trip, request.prev)
     except RadarError as exc:
@@ -88,7 +111,7 @@ async def brief_ui(request: BriefUIRequest) -> StreamingResponse:
             detail="Claude requires an Anthropic API key. Set ANTHROPIC_API_KEY or enable demo mode.",
         )
     return StreamingResponse(
-        stream_brief_ui(request.brief, key, request.trip),
+        stream_brief_ui(request.brief, key, request.trip, request.action),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform"},
     )

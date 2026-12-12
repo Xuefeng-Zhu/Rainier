@@ -485,6 +485,8 @@ DEMO_ALTERNATIVES = {
         citations=[WSF_SCHEDULES, SOURCES[0]["url"]],
     ),
 }
+
+
 DEMO_LINK_ALTERNATIVE = PlanB(
     route="Link 2 Line via I-90",
     why="The 2 Line connects the Eastside and Seattle without using the SR 520 bridge.",
@@ -497,6 +499,39 @@ DEMO_LINK_ALTERNATIVE = PlanB(
     citations=["https://www.soundtransit.org/ride-with-us/routes-schedules/2-line", SOURCES[1]["url"]],
 )
 
+
+DEMO_TRIP = "Bainbridge → downtown Seattle, 7:55 am ferry"
+
+
+def demo_disruption() -> dict:
+    """A simulated check for the demo controls, independent of provider availability."""
+    brief = Brief(
+        headline="Review your crossing from Bainbridge",
+        status="disrupted",
+        advice=["Check the next scheduled Bainbridge sailing before leaving.",
+                "Compare the Kingston–Edmonds crossing if you need to take a vehicle."],
+        disruptions=[Disruption(
+            mode="ferry", title="7:55 am Bainbridge sailing canceled", where="Bainbridge Island",
+            when="7:55 a.m. PT", severity="major", affects_user=True,
+            summary="In this scenario, the morning sailing is canceled due to a vessel issue.",
+            alternative="Check the next scheduled sailing.", source_url=SOURCES[0]["url"], source_id="wsf",
+        )],
+        plan_b=DEMO_ALTERNATIVES["sea/bi"],
+    )
+    return {
+        "checked_at": "7:30 AM PT, Simulated check",
+        "brief": brief.model_dump(),
+        "snapshot": {},
+        "changed": [],
+        "first_check": True,
+        "demo_mode": True,
+        "demo_sample": True,
+        "sources": [
+            {**{field: source[field] for field in ("id", "name", "url")}, "ok": source["id"] != "metro"}
+            for source in SOURCES
+        ],
+        "trace": [],
+    }
 
 def fake_plan_b(route_text: str) -> PlanB | None:
     if re.search(r"\b(?:sr[\s-]*520|(?:via|on) 520|520 bridge)\b", route_text):

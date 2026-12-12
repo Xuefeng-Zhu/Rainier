@@ -128,7 +128,7 @@ def test_demo_endpoint_caches_and_reports_monitor_changes(monkeypatch, sdk):
     monkeypatch.setenv("RADAR_FAKE_LLM", "1")
 
     with TestClient(app) as client:
-        assert client.get("/api/health").json() == {"ok": True, "demo_mode": True}
+        assert client.get("/api/health").json() == {"ok": True, "demo_mode": True, "demo_trip": core.DEMO_TRIP}
         assert "Sound Check" in client.get("/").text
         assert client.post("/api/radar", json={"trip": " "}).status_code == 422
 
@@ -355,6 +355,18 @@ def test_missing_claude_key_has_a_useful_error(sdk):
     core.TavilyClient.assert_not_called()
 
 
+def test_simulated_disruption_is_explicit_and_provider_free(monkeypatch, sdk):
+    body = {"trip": core.DEMO_TRIP, "demo_sample": True}
+    with TestClient(app) as client:
+        assert client.post("/api/radar", json=body).status_code == 422
+        monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+        result = client.post("/api/radar", json=body).json()
+        assert result["demo_sample"] is True
+        assert result["brief"]["status"] == "disrupted"
+        assert result["trace"] == []
+    core.TavilyClient.assert_not_called()
+
+
 def test_brief_ui_streams_demo_components_from_the_radar_result(monkeypatch):
     monkeypatch.setenv("RADAR_FAKE_LLM", "1")
     result = {
@@ -371,15 +383,62 @@ def test_brief_ui_streams_demo_components_from_the_radar_result(monkeypatch):
 
     assert events[-1] == {"done": True}
     assert [event["text"] for event in events[:-1]] == [
-        "root = Card([map, status, alternate, timeline, impact, advice, sources])\n",
-        'map = SoundMap(["Bainbridge", "downtown Seattle"], ["ferry"], [0])\n',
-        "status = StatusRing()\n",
+        "root = Card([map, status, alternate, timeline, impact, advice, sources], [plan, later, explain, coverage], $pane, $offset, reply)\n",
+        'map = SoundMap(["Bainbridge", "downtown Seattle"], ["ferry"], [0], $route)\n',
+        "status = StatusRing($pane)\n",
         "alternate = PlanSteps()\n",
         "timeline = IncidentTimeline([0])\n",
         "impact = ImpactChart([0])\n",
         "advice = AdviceSteps()\n",
         "sources = SourceGrid()\n",
+        '$pane = "map"\n',
+        '$offset = 30\n',
+        '$route = "primary"\n',
+        'plan = ActionButton(@BriefAction("plan", 0))\n',
+        'later = ActionButton(@BriefAction("departure", 0))\n',
+        'explain = ActionButton(@BriefAction("explain", 0))\n',
+        'coverage = ActionButton(@BriefAction("coverage", 0))\n',
+        'reply = FollowUpResult([])\n',
     ]
+
+
+@pytest.mark.parametrize(("kind", "args", "details"), [
+    ("plan", {}, ("route", "directions")),
+    ("departure", {"offset": 30}, ("departure", "advice")),
+    ("explain", {"index": 0}, ("incident", "timing")),
+    ("coverage", {}, ("official", "sources")),
+])
+def test_brief_ui_streams_a_fake_follow_up(monkeypatch, kind, args, details):
+    monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+    brief = core.Brief.model_validate({**CLAUDE_BRIEF, "plan_b": PLAN_B})
+    result = {
+        "trip": TRIP, "brief": brief.model_dump(),
+        "action": {"kind": kind, "previous": "".join(fake_document(brief, TRIP)), **args},
+    }
+    with TestClient(app) as client:
+        with client.stream("POST", "/api/brief-ui", json=result) as response:
+            assert response.status_code == 200
+            events = [json.loads(line.removeprefix("data: ")) for line in response.iter_lines() if line]
+    lead, support = details
+    assert events == [
+        {"text": "reply = FollowUpResult([lead, support])\n"},
+        {"text": f'lead = Detail("{lead}")\n'},
+        {"text": f'support = Detail("{support}")\n'},
+        {"done": True},
+    ]
+
+
+@pytest.mark.parametrize("action", [
+    {"kind": "open_url"}, {"kind": "explain", "index": 2},
+    {"kind": "explain", "index": "0"}, {"kind": "departure", "offset": 60},
+    {"kind": "departure"}, {"kind": "plan"}, {"kind": "coverage", "offset": 30},
+    {"kind": "coverage", "previous": "a" * 16_001},
+])
+def test_brief_ui_rejects_invalid_follow_ups(monkeypatch, action):
+    monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+    result = {"brief": CLAUDE_BRIEF, "trip": TRIP, "action": {"previous": "root", **action}}
+    with TestClient(app) as client:
+        assert client.post("/api/brief-ui", json=result).status_code == 422
 
 
 def test_openui_demo_prioritizes_trip_incidents_on_watch():
@@ -389,8 +448,8 @@ def test_openui_demo_prioritizes_trip_incidents_on_watch():
         **CLAUDE_BRIEF, "status": "watch", "disruptions": [elsewhere, minor, ITEM], "plan_b": PLAN_B,
     })
     document = "".join(fake_document(brief))
-    assert document.startswith("root = Card([map, status, timeline, impact, advice, alternate, sources])\n")
-    assert "SoundMap([], [], [2, 1, 0])" in document
+    assert document.startswith("root = Card([map, status, timeline, impact, advice, alternate, sources],")
+    assert "SoundMap([], [], [2, 1, 0], $route)" in document
     assert "IncidentTimeline([2, 1, 0])" in document
     assert "ImpactChart([2, 1, 0])" in document
 
@@ -398,10 +457,16 @@ def test_openui_demo_prioritizes_trip_incidents_on_watch():
 def test_openui_demo_clear_uses_the_compact_layout():
     brief = core.Brief.model_validate({**CLAUDE_BRIEF, "status": "clear", "disruptions": []})
     assert list(fake_document(brief, TRIP)) == [
-        "root = Card([map, status, sources])\n",
-        'map = SoundMap(["Bainbridge", "downtown Seattle"], ["ferry"], [])\n',
-        "status = StatusRing()\n",
+        "root = Card([map, status, sources], [later, coverage], $pane, $offset, reply)\n",
+        'map = SoundMap(["Bainbridge", "downtown Seattle"], ["ferry"], [], $route)\n',
+        "status = StatusRing($pane)\n",
         "sources = SourceGrid()\n",
+        '$pane = "map"\n',
+        '$offset = 30\n',
+        '$route = "primary"\n',
+        'later = ActionButton(@BriefAction("departure", 0))\n',
+        'coverage = ActionButton(@BriefAction("coverage", 0))\n',
+        'reply = FollowUpResult([])\n',
     ]
 
 
@@ -411,7 +476,7 @@ def test_openui_fake_output_always_leads_with_map_and_status(status):
     root, sound_map, status_ring, *_ = fake_document(brief, TRIP)
     assert root.startswith("root = Card([map, status,")
     assert sound_map.startswith("map = SoundMap(")
-    assert status_ring == "status = StatusRing()\n"
+    assert status_ring == "status = StatusRing($pane)\n"
 
 
 def test_rate_limit_returns_429(monkeypatch):

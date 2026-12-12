@@ -1,4 +1,4 @@
-import { createElement as h, useId, useState, useSyncExternalStore } from "https://esm.sh/react@19.2.9?target=es2022";
+import { createElement as h, useId, useState } from "https://esm.sh/react@19.2.9?target=es2022";
 
 const places = {
   clinton: [272, 57, "Clinton"],
@@ -47,15 +47,6 @@ const mapLabels = {
   redmond: [462, 167, "end"], bellevue: [422, 230],
   sr520: [375, 186, "middle"], i90: [343, 257, "middle"],
 };
-const vehicleIcons = {
-  ferry: "M-6 0l2 4h8l2-4-6-3zM-3-2v-3h6v3M-6 6q1.5-2 3 0t3 0t3 0t3 0",
-  rail: "M-4-5h8v8h-8zM-4-1h8M-3 3l-2 3m8-3 2 3M-2 1h.1M2 1h.1",
-  road: "M-6 3V-1l2-4h8l2 4v4zM-6-1H6M-4 3v2m8-2v2",
-  bus: "M-5 3V-5h10v8zM-5 0H5M-3 3v2m6-2v2",
-  walk: "M0-6h.1M1-3l-2 4-4 2m4-2 4 1 2 4m-5-8-3 2m4-2 3 2",
-  unspecified: "M0-5 5 5 0 3-5 5Z",
-};
-
 const normalize = (value) => value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const aliases = Object.entries(places).flatMap(([id, [, , title, ...names]]) =>
   [title, ...names].filter(Boolean).map((name) => ({ id, name: normalize(name) })))
@@ -84,10 +75,12 @@ function routePath(stops) {
 
 function alternateStops(route) {
   const stops = mapPlaces(route);
-  const bridge = stops.find((stop) => stop === "i90" || stop === "sr520");
-  if (stops.length === 1 && bridge) return crossings.find((line) => line.includes(bridge));
+  const explicitCrossings = crossings.filter((line) =>
+    line.some((stop) => ["i90", "sr520"].includes(stop) && stops.includes(stop)) ||
+    line.every((stop) => stops.includes(stop)));
+  if (explicitCrossings.length === 1) return explicitCrossings[0];
   if (stops.length === 1 && stops[0] === "bremerton" && /fast ferry/i.test(route)) return ["bremerton", "seattle"];
-  return stops;
+  return [];
 }
 
 function markIncidents(incidents) {
@@ -109,18 +102,13 @@ function markIncidents(incidents) {
   return [...markers.values()];
 }
 
-const motion = matchMedia("(prefers-reduced-motion: reduce)");
-function subscribeMotion(callback) {
-  motion.addEventListener("change", callback);
-  return () => motion.removeEventListener("change", callback);
-}
-export function useReducedMotion() {
-  return useSyncExternalStore(subscribeMotion, () => motion.matches);
-}
+const hoverPointer = matchMedia("(hover: hover) and (pointer: fine)");
 
-export function SoundMapView({ trip, stops, modes, incidents, plan, citation, label }) {
+export function SoundMapView({ trip, stops, incidents, plan, route: routeField, citation, label }) {
   const id = useId();
-  const reducedMotion = useReducedMotion();
+  const [visitedPlan, setVisitedPlan] = useState(false);
+  const [drawAlternate, setDrawAlternate] = useState(false);
+  const showingPlan = !!plan && routeField.value === "plan";
   const [hovered, setHovered] = useState(null);
   const [selected, setSelected] = useState(null);
   const active = selected ?? hovered;
@@ -134,15 +122,24 @@ export function SoundMapView({ trip, stops, modes, incidents, plan, citation, la
     : routePath(detour);
   const markers = markIncidents(incidents);
   const count = markers.reduce((sum, marker) => sum + marker.items.length, 0);
-  const vehicle = modes.find((mode) => mode !== "unspecified" && mode !== "walk") ?? modes[0] ?? "unspecified";
-  const glyph = vehicleIcons[vehicle === "bridge" ? "road" : vehicle];
   const tone = (items) => items.some(({ severity }) => severity === "major") ? "cancel"
     : items.some(({ severity }) => severity === "minor") ? "warn" : "info";
 
-  return h("section", { className: "generated-panel sound-map" },
+  return h("section", { className: "generated-panel sound-map", "data-plan": showingPlan },
     h("header", { className: "sound-map-heading" },
       h("h4", null, "Puget Sound"),
       h("span", { className: "mono" }, "Schematic map")),
+    plan && h("fieldset", { className: "sound-map-switch" },
+      h("legend", { className: "sr-only" }, "Crossing"),
+      [["primary", "My route"], ["plan", "Plan B"]].map(([value, title]) =>
+        h("label", { key: value }, h("input", {
+          type: "radio", name: id + "-crossing", value, checked: showingPlan === (value === "plan"),
+          onChange: (event) => {
+            setDrawAlternate(value === "plan" && !visitedPlan && !event.target.matches(":focus-visible"));
+            if (value === "plan") setVisitedPlan(true);
+            routeField.setValue(value);
+          },
+        }), h("span", null, title)))),
     h("div", {
       className: "sound-map-stage",
       onKeyDown: (event) => {
@@ -160,7 +157,11 @@ export function SoundMapView({ trip, stops, modes, incidents, plan, citation, la
           h("linearGradient", { id: id + "-land", x2: ".85", y2: "1" },
             h("stop", { stopColor: "#2a3049" }), h("stop", { offset: 1, stopColor: "#192b40" })),
           h("radialGradient", { id: id + "-water", cx: ".51", cy: ".56", r: ".72" },
-            h("stop", { stopColor: "#16445b" }), h("stop", { offset: 1, stopColor: "#0c1c30" }))),
+            h("stop", { stopColor: "#16445b" }), h("stop", { offset: 1, stopColor: "#0c1c30" })),
+          showingPlan && drawAlternate && alternate && h("mask", { id: id + "-alternate", maskUnits: "userSpaceOnUse",
+            x: 0, y: 0, width: 480, height: 398 },
+            h("path", { d: alternate, pathLength: 1, className: "sound-map-reveal",
+              fill: "none", stroke: "white", strokeWidth: 12, strokeLinecap: "round" }))),
         h("rect", { width: 480, height: 398, fill: `url(#${id}-water)` }),
         h("g", { fill: `url(#${id}-land)`, stroke: "#6c9ab1", strokeWidth: 1.1 },
           coastlines.map((d) => h("path", { key: d, d }))),
@@ -175,26 +176,20 @@ export function SoundMapView({ trip, stops, modes, incidents, plan, citation, la
           h("text", { x: 101, y: 321 }, "KITSAP"),
           h("text", { x: 395, y: 323 }, "LAKE"),
           h("text", { x: 395, y: 337 }, "WASHINGTON")),
-        alternate && h("path", { className: "sound-map-alternate", d: alternate }),
         primary && h("path", { className: "sound-map-primary", d: primary, pathLength: 1 }),
+        showingPlan && alternate && h("path", { className: "sound-map-alternate", d: alternate,
+          mask: drawAlternate ? `url(#${id}-alternate)` : undefined }),
         h("g", { className: "sound-map-places" }, Object.entries(mapLabels).map(([stop, [x, y, anchor]]) =>
           h("g", { key: stop },
             h("circle", { cx: places[stop][0], cy: places[stop][1], r: route.includes(stop) ? 4 : 2.5,
               "data-route": route.includes(stop) }),
             h("text", { x, y, textAnchor: anchor }, places[stop][2])))),
         h("g", { className: "sound-map-places" }, route.filter((stop) => !mapLabels[stop]).map((stop) =>
-          h("circle", { key: stop, cx: places[stop][0], cy: places[stop][1], r: 4, "data-route": true }))),
-        primary && glyph && h("g", {
-          className: "sound-map-vehicle",
-          transform: reducedMotion ? `translate(${places[route.at(-1)].slice(0, 2).join(" ")})` : undefined,
-        },
-          h("circle", { r: 8.5 }), h("path", { d: glyph }),
-          !reducedMotion && h("animateMotion", { path: primary, begin: "1.05s", dur: "3.9s",
-            fill: "freeze" }))),
+          h("circle", { key: stop, cx: places[stop][0], cy: places[stop][1], r: 4, "data-route": true })))),
       markers.map(({ x, y, items }, index) => h("div", {
         key: `${x},${y}`, className: "sound-map-marker tone-" + tone(items),
-        style: { left: `${x / 4.8}%`, top: `${y / 3.98}%`, "--pin-delay": `${index * 130}ms` },
-        onMouseEnter: () => setHovered(index),
+        style: { left: `${x / 4.8}%`, top: `${y / 3.98}%` },
+        onMouseEnter: () => { if (hoverPointer.matches) setHovered(index); },
         onMouseLeave: () => setHovered(null),
         onBlur: (event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) {
@@ -219,10 +214,14 @@ export function SoundMapView({ trip, stops, modes, incidents, plan, citation, la
             h("strong", null, label(item.title, 130)),
             citation(item.source_url, "Source ↗"))))))),
     h("div", { className: "sound-map-footer" },
-      h("p", { className: "sound-map-trip" }, label(primary ? stops.join(" → ") : trip || "Trip endpoints unavailable")),
+      h("p", { className: "sound-map-trip" }, label(showingPlan ? plan.route : primary ? stops.join(" → ") : trip || "Trip endpoints unavailable")),
+      showingPlan && h("div", { className: "sound-map-directions" },
+        h("p", null, label(plan.steps[0], 230)),
+        citation(plan.citations[0], "Plan B source ↗")),
       h("div", { className: "sound-map-legend" },
         primary ? h("span", { className: "legend-primary" }, "Your route") : h("span", null, "Route unavailable"),
-        alternate && h("span", { className: "legend-alternate" }, "Plan B"),
+        showingPlan && (alternate ? h("span", { className: "legend-alternate" }, "Plan B")
+          : h("span", null, "Plan B directions only")),
         count > 0 && h("span", { className: "legend-incident" }, `${count} mapped ${count === 1 ? "incident" : "incidents"}`))));
 }
 
