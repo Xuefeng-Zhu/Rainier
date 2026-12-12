@@ -127,6 +127,6 @@ Built by Frank Zhu with Claude, Tavily, and OpenUI Lang. Weather data comes from
 
 The ferry photograph is by Tobias Eigen, cropped and resized for Rainier. [Original photo](https://commons.wikimedia.org/wiki/File:Ferry_Wenatchee_enroute_to_Bainbridge_Island_WA.jpg) · [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/)
 
-Loader animation “Ship-Way” by Yusuf Kaya via LottieFiles (Lottie Simple License).
+Loader animation “Ship-Way” by Yusuf Kaya via LottieFiles (Lottie Simple License), adapted for Rainier’s palette and waterline.
 
 **License** · The repository currently has no software license file. The photograph is licensed separately as credited above.

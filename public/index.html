@@ -122,13 +122,25 @@
         <p id="announcement" class="sr-only" role="status"></p>
         <div id="loading" class="checking-panel" hidden>
           <div class="ferry-visual" id="sailing-ferry">
-            <div class="ferry-horizon" aria-hidden="true">
-              <div class="ferry-reflection"></div>
-              <span class="ferry-window" style="--x: 42%; --y: 37%; --delay: -1s"></span>
-              <span class="ferry-window" style="--x: 51.6%; --y: 35%; --delay: -3s"></span>
-              <span class="ferry-window" style="--x: 56.6%; --y: 44%; --delay: -5s"></span>
-              <span class="ferry-window" style="--x: 63.1%; --y: 17%; --delay: -6s"></span>
-              <span class="ferry-beacon"></span>
+            <div class="ferry-scene" aria-hidden="true">
+              <div class="ferry-horizon"></div>
+              <div class="ferry-vessel">
+                <div class="ferry-shadow"></div>
+              </div>
+              <svg class="ferry-water" viewBox="0 0 800 100" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="ferry-water-fill" x2="0" y2="1">
+                    <stop stop-color="#557688"/>
+                    <stop offset="1" stop-color="#102339" stop-opacity="0"/>
+                  </linearGradient>
+                  <path id="ferry-swell" d="M0 18Q100 1 200 18T400 18 600 18 800 18V100H0Z"/>
+                  <path id="ferry-ripple" d="M0 42Q80 33 160 42T320 42 480 42 640 42 800 42"/>
+                  <path id="ferry-wake" d="M0 56Q100 70 200 56T400 56 600 56 800 56"/>
+                </defs>
+                <g class="ferry-swell"><use href="#ferry-swell"/><use href="#ferry-swell" x="800"/></g>
+                <g class="ferry-ripple"><use href="#ferry-ripple"/><use href="#ferry-ripple" x="800"/></g>
+                <g class="ferry-wake"><use href="#ferry-wake"/><use href="#ferry-wake" x="800"/></g>
+              </svg>
             </div>
             <div class="signal-scope">
               <div class="signal-icons">
@@ -144,8 +156,21 @@
                 </span>
               </div>
             </div>
-            <p id="checking-stage">Checking WSF sailings…</p>
-            <progress id="checking-progress" max="3" value="0" aria-hidden="true"></progress>
+            <div class="ferry-progress">
+              <div class="ferry-route">
+                <span>Bainbridge</span>
+                <div class="ferry-route-line" aria-hidden="true">
+                  <div class="ferry-route-fill"></div>
+                  <div class="ferry-route-marker"></div>
+                </div>
+                <span>Seattle</span>
+              </div>
+              <div class="ferry-status">
+                <p id="checking-stage"><span>Checking WSF sailings…</span><span aria-hidden="true"></span></p>
+                <span id="ferry-step-count" aria-hidden="true">0 / 5</span>
+              </div>
+              <progress id="checking-progress" class="sr-only" max="5" value="0" aria-label="Trip check progress"></progress>
+            </div>
           </div>
           <p id="checking-time" aria-hidden="true">0 s elapsed</p>
           <section class="signal-trace" aria-label="Live tool activity">

@@ -119,135 +119,183 @@
 }
 
 .ferry-visual {
+  --ferry-scene-height: clamp(190px, 42vw, 300px);
   position: relative;
   isolation: isolate;
   width: 100%;
-  height: clamp(112px, 24vw, 192px);
   overflow: hidden;
-  border: 1px solid var(--rule);
+  border: 1px solid #b9cce43d;
   border-radius: var(--card-radius);
-  background: radial-gradient(ellipse at 50% 65%, #aab7ed26, transparent 56%), var(--glass-gradient);
-  box-shadow: inset 0 1px var(--light-shadow), 0 8px 24px #04061633;
+  background: #151d30;
+  box-shadow: inset 0 1px #e4ecff26, 0 16px 40px #04071159;
 }
-.ferry-horizon {
-  --skyline: url("/seattle-skyline.webp");
-  --skyline-edges: linear-gradient(to right, transparent, #000 6% 94%, transparent);
-  position: absolute;
-  z-index: 0;
-  inset: auto -4px calc(30% + 18px);
-  max-width: 700px;
-  aspect-ratio: 25 / 4;
-  margin-inline: auto;
-  pointer-events: none;
+@supports (backdrop-filter: blur(12px)) or (-webkit-backdrop-filter: blur(12px)) {
+  .ferry-visual {
+    background: #202d43b8;
+    -webkit-backdrop-filter: blur(12px) saturate(130%);
+    backdrop-filter: blur(12px) saturate(130%);
+  }
 }
-.ferry-horizon::before, .ferry-horizon::after {
-  content: "";
+@media (prefers-reduced-transparency: reduce) {
+  .ferry-visual {
+    background: #151d30;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+.ferry-scene {
+  position: relative;
+  overflow: hidden;
+  height: var(--ferry-scene-height);
+  background:
+    radial-gradient(ellipse at 64% 54%, #a58c9b38, transparent 60%),
+    linear-gradient(180deg, #7892af0d, #5c768846 56%, #233a506b 76%, #111a2c);
+}
+.ferry-scene::after {
   position: absolute;
   inset: 0;
+  z-index: 3;
+  content: "";
+  background: radial-gradient(ellipse 66% 18% at 47% 74%, #c7dbde24, transparent);
+  pointer-events: none;
 }
-.ferry-horizon::before, .ferry-reflection {
-  background: var(--skyline) center / 100% 100% no-repeat;
-}
-.ferry-horizon::before {
-  mask-image: var(--skyline-edges);
-  opacity: .18;
-}
-.ferry-horizon::after {
-  background: radial-gradient(ellipse 22% 72% at 83% 18%, #ffa6ca, transparent 88%);
-  mask: var(--skyline) center / 100% 100% no-repeat;
-  opacity: .16;
-}
-.ferry-reflection {
+.ferry-horizon {
   position: absolute;
-  inset: 100% 0 auto;
-  height: 100%;
-  transform: scaleY(-1);
-  filter: blur(2px);
-  mask-image: linear-gradient(to top, #000, transparent 55%), var(--skyline-edges);
+  inset: auto 0 28%;
+  height: clamp(72px, 16vw, 122px);
+  background: url("/seattle-skyline.webp") center bottom / auto 100% no-repeat;
+  mask-image:
+    linear-gradient(to right, transparent, #000 12% 88%, transparent),
+    linear-gradient(to bottom, #000 92%, transparent);
   mask-composite: intersect;
-  opacity: .06;
+  opacity: .23;
 }
-.ferry-window, .ferry-beacon {
+.ferry-vessel {
   position: absolute;
   z-index: 1;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-}
-.ferry-window {
-  left: var(--x);
-  top: var(--y);
-  width: 2px;
-  height: 2px;
-  background: #ffe2b8;
-  box-shadow: 0 0 4px #ffe2b880;
-  opacity: .52;
-}
-.ferry-beacon {
-  left: 18.4%;
-  top: 1.5%;
-  width: 3px;
-  height: 3px;
-  background: #ff7279;
-  box-shadow: 0 0 5px #ff7279a6;
-  opacity: .72;
+  inset: auto 0 20%;
+  width: clamp(236px, 52vw, 360px);
+  max-width: 92%;
+  aspect-ratio: 360 / 208;
+  margin-inline: auto;
 }
 .ferry-canvas {
   position: absolute;
-  z-index: 1;
-  inset: 0 7% 10px;
+  inset: 0;
   display: block;
-  width: 86%;
-  height: calc(100% - 10px);
+  width: 100%;
+  height: 100%;
   opacity: 0;
-  mix-blend-mode: screen;
-  filter: drop-shadow(0 5px 9px #aab7ed66);
+  filter: drop-shadow(0 5px 12px #10182b66);
 }
 .ferry-visual[data-ready] .ferry-canvas { opacity: 1; }
-.ferry-visual .signal-scope, #checking-stage, #checking-progress { z-index: 2; }
-#checking-stage {
+.ferry-shadow {
   position: absolute;
-  inset: auto 7% 18px;
-  color: var(--ink);
-  font: 400 .75rem/1.4 var(--font-mono);
-  text-shadow: 0 1px 4px var(--surface);
+  inset: 91% 7% auto;
+  height: 18%;
+  background:
+    radial-gradient(ellipse closest-side at 50% 36%, #061323c9, transparent),
+    radial-gradient(ellipse closest-side at 46% 54%, #adc2ce3b, transparent);
+  opacity: 0;
 }
-#checking-progress {
+.ferry-visual[data-ready] .ferry-shadow { opacity: 1; }
+.ferry-water {
   position: absolute;
-  inset: auto 7% 9px;
-  appearance: none;
-  width: 86%;
+  inset: auto 0 0;
+  z-index: 2;
+  width: 100%;
+  height: 28%;
+  pointer-events: none;
+}
+.ferry-swell { fill: url("#ferry-water-fill"); opacity: .45; }
+.ferry-ripple, .ferry-wake { fill: none; stroke-width: 1; }
+.ferry-ripple { stroke: #9fc1cd40; }
+.ferry-wake { stroke: #98b6c52b; }
+.ferry-visual .signal-scope { z-index: 4; }
+.ferry-progress {
+  display: grid;
+  gap: 9px;
+  padding: 14px clamp(14px, 4vw, 28px) 16px;
+  border-top: 1px solid #b9cce41c;
+  background: #111a2ce8;
+  color: #d9e3ee;
+}
+.ferry-route, .ferry-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: clamp(10px, 3vw, 18px);
+}
+.ferry-route {
+  font-size: .84rem;
+  font-weight: 600;
+}
+.ferry-route > span { max-width: 32%; overflow-wrap: anywhere; }
+.ferry-route-line {
+  position: relative;
+  flex: 1;
   height: 2px;
-  border: 0;
-  border-radius: 2px;
-  overflow: hidden;
-  background: #d3dcff26;
-  color: var(--route-light);
+  margin-inline: 3px;
+  background: #aab7ed38;
 }
-#checking-progress::-webkit-progress-bar { background: transparent; }
-#checking-progress::-webkit-progress-value { background: var(--route-light); }
-#checking-progress::-moz-progress-bar { background: var(--route-light); }
+.ferry-route-line::before, .ferry-route-line::after, .ferry-route-marker::before {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #687a95;
+  content: "";
+  transform: translate(-50%, -50%);
+}
+.ferry-route-line::before { left: 0; }
+.ferry-route-line::after { left: 100%; }
+.ferry-route-fill, .ferry-route-marker { position: absolute; z-index: 1; inset: 0; }
+.ferry-route-fill { background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.ferry-route-marker::before {
+  width: 8px;
+  height: 8px;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px #d3dcff26, 0 0 12px #aab7ed8c;
+}
+.ferry-status {
+  color: #bfcddb;
+  font: 400 .73rem/1.4 var(--font-mono);
+}
+#checking-stage {
+  display: grid;
+  align-items: center;
+  min-height: 2lh;
+  margin: 0;
+}
+#checking-stage span { grid-area: 1 / 1; }
+#checking-stage [aria-hidden] { opacity: 0; }
+#ferry-step-count { flex: none; font-variant-numeric: tabular-nums; }
+
 @media (prefers-reduced-motion: no-preference) {
-  .ferry-horizon { animation: ferry-parallax 20s ease-in-out infinite alternate; }
-  .ferry-window { animation: ferry-twinkle 7s ease-in-out var(--delay) infinite; }
-  .ferry-beacon { animation: ferry-beacon 5s ease-in-out infinite; }
+  .checking-panel:not([hidden]) .ferry-visual { animation: ferry-enter 250ms var(--ease-out) backwards; }
+  .checking-panel.checking-complete { animation: ferry-stage-out 400ms var(--ease-out) both; }
+  .checking-complete .ferry-vessel { animation: ferry-sail-out 400ms ease both; }
+  .ferry-swell { animation: ferry-water-drift 28s linear infinite; }
+  .ferry-ripple { animation: ferry-water-drift 19s linear infinite reverse; }
+  .ferry-wake { animation: ferry-water-drift 13s linear infinite; }
+  .ferry-route-fill, .ferry-route-marker { transition: transform 260ms var(--ease-out); }
+  #checking-stage span { transition: opacity 160ms ease; }
   .ferry-visual:not([data-ready])::before {
     position: absolute;
-    inset: 0;
+    inset: 0 0 auto;
+    height: var(--ferry-scene-height);
+    z-index: 3;
     content: "";
     background: linear-gradient(110deg, transparent 30%, #aab7ed29 50%, transparent 70%);
     animation: checking-shimmer 3s ease-in-out infinite;
+    pointer-events: none;
   }
-  #checking-progress::-webkit-progress-value { transition: width 130ms var(--ease-out); }
 }
-@keyframes ferry-parallax { to { transform: translateX(4px); } }
-@keyframes ferry-twinkle {
-  0%, 100% { opacity: .34; }
-  40% { opacity: .76; }
-}
-@keyframes ferry-beacon {
-  0%, 25%, 100% { opacity: .24; }
-  12% { opacity: .9; }
-}
+@keyframes ferry-enter { from { opacity: 0; transform: translateY(12px); } }
+@keyframes ferry-sail-out { to { transform: translateX(65vw); } }
+@keyframes ferry-stage-out { 25% { opacity: 1; } to { opacity: 0; } }
+@keyframes ferry-water-drift { to { transform: translateX(-100%); } }
 .signal-scope { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .signal-icons {
   position: absolute;

@@ -5,7 +5,7 @@ import { createDepartureScenarios, departureLabel, firstOffset, lastOffset, stat
 import { setupSoundEffects } from "./sound-effects.js";
 import { shareBriefCard } from "./share-card.js";
 import { numberTicker } from "./number-ticker.js";
-import { ferryStageLabel, playFerryLoader } from "./ferry-lottie.js";
+import { createFerryProgress, playFerryLoader } from "./ferry-lottie.js";
 
 const $ = (id) => document.getElementById(id);
 const form = $("trip-form");
@@ -24,8 +24,7 @@ const verdictCard = verdict.closest(".verdict-card");
 const tripOutput = $("trip-output");
 const loading = $("loading");
 const ferryVisual = $("sailing-ferry");
-const checkingStage = $("checking-stage");
-const checkingProgress = $("checking-progress");
+const ferryProgress = createFerryProgress(ferryVisual);
 const departureBoard = $("departure-board");
 const generativeProgram = $("generative-program");
 const generativeAnnouncement = $("generative-announcement");
@@ -754,9 +753,8 @@ async function checkTrip(trip, sample = false) {
   const started = performance.now();
   loading.classList.remove("checking-complete");
   $("announcement").textContent = "Checking your trip.";
-  checkingStage.textContent = sample ? "Preparing your Puget Sound demo…" : "Checking WSF sailings…";
+  ferryProgress.reset(trip, sample);
   $("checking-time").textContent = "0 s elapsed";
-  checkingProgress.value = 0;
   signals.reset(sample, !$("demo-mode").hidden);
   loading.hidden = false;
   const stopFerry = playFerryLoader(ferryVisual, reducedMotion);
@@ -775,12 +773,9 @@ async function checkTrip(trip, sample = false) {
     });
     const result = await readTripResponse(response, (step) => {
       signals.record(step);
-      const stage = ferryStageLabel(step);
-      if (stage) checkingStage.textContent = stage;
-      const submittingBrief = step.tool === "claude tool_use" && step.context === "submit_brief";
-      checkingProgress.value = Math.max(checkingProgress.value, submittingBrief ? 2 : 1);
+      ferryProgress.record(step);
     });
-    checkingProgress.value = checkingProgress.max;
+    ferryProgress.complete();
     if (!sample) signals.complete(result.demo_mode);
     const transfers = signals.takeTransfers();
     sounds.dock();

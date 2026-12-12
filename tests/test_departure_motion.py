@@ -85,8 +85,13 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
         page.locator("#submit").click()
         ferry = page.locator("#sailing-ferry")
         playwright.expect(ferry).to_be_visible()
-        hairline = page.locator("#checking-progress")
-        playwright.expect(hairline).to_have_js_property("value", 0)
+        progress_bar = page.locator("#checking-progress")
+        playwright.expect(progress_bar).to_have_js_property("value", 0)
+        playwright.expect(page.locator("#ferry-step-count")).to_have_text("0 / 5")
+        playwright.expect(page.locator(".ferry-route > span")).to_have_text(["Bainbridge", "Seattle"])
+        assert ferry.locator(".ferry-swell").evaluate("el => getComputedStyle(el).animationName") == (
+            "none" if motion == "reduce" else "ferry-water-drift"
+        )
         assert ferry.evaluate("el => getComputedStyle(el, '::before').animationName") == (
             "none" if motion == "reduce" else "checking-shimmer"
         )
@@ -125,7 +130,8 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
             return opacity > 0 && opacity < 1 && !!document.querySelector('[data-scene="overcast"]');
         }""")
         playwright.expect(page.locator("#loading")).to_be_hidden()
-        playwright.expect(hairline).to_have_js_property("value", 3)
+        playwright.expect(progress_bar).to_have_js_property("value", 5)
+        playwright.expect(page.locator("#ferry-step-count")).to_have_text("5 / 5")
         playwright.expect(page.locator(".signal-trace")).to_be_hidden()
         playwright.expect(page.locator("#signal-log li")).to_contain_text("tavily.extract")
         playwright.expect(page.locator("#source-list a")).to_have_attribute("href", "https://wsdot.wa.gov/")
@@ -154,7 +160,7 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
         page.locator("#recheck").click()
         playwright.expect(board).to_be_hidden()
         page.wait_for_function("!document.querySelector('#loading').hidden")
-        playwright.expect(hairline).to_have_js_property("value", 0)
+        playwright.expect(progress_bar).to_have_js_property("value", 0)
         pending.pop().fulfill(json=response)
         playwright.expect(board.locator(".departure-status")).to_have_text(["ON TIME"])
         playwright.expect(body).to_have_attribute("data-weather", "wind")

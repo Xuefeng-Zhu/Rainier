@@ -902,10 +902,6 @@ number-ticker { font-variant-numeric: tabular-nums; white-space: nowrap; }
   justify-items: center;
   gap: 8px;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .checking-complete { animation: checking-out 150ms var(--ease-out) both; }
-}
-@keyframes checking-out { to { opacity: 0; } }
 #checking-time { color: var(--muted); font-size: .84rem; }
 .error { border-color: #ffb4ad6b; }
 .error h2 { color: var(--cancel); font-size: 1.1rem; }
