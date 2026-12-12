@@ -371,9 +371,9 @@ def test_brief_ui_streams_demo_components_from_the_radar_result(monkeypatch):
 
     assert events[-1] == {"done": True}
     assert [event["text"] for event in events[:-1]] == [
-        "root = Card([hero, route, alternate, timeline, impact, advice, sources])\n",
-        "hero = StatusHero()\n",
-        'route = RouteLine(["Bainbridge", "downtown Seattle"], ["ferry"])\n',
+        "root = Card([map, status, alternate, timeline, impact, advice, sources])\n",
+        'map = SoundMap(["Bainbridge", "downtown Seattle"], ["ferry"], [0])\n',
+        "status = StatusRing()\n",
         "alternate = PlanSteps()\n",
         "timeline = IncidentTimeline([0])\n",
         "impact = ImpactChart([0])\n",
@@ -389,7 +389,8 @@ def test_openui_demo_prioritizes_trip_incidents_on_watch():
         **CLAUDE_BRIEF, "status": "watch", "disruptions": [elsewhere, minor, ITEM], "plan_b": PLAN_B,
     })
     document = "".join(fake_document(brief))
-    assert document.startswith("root = Card([hero, route, timeline, impact, advice, alternate, sources])\n")
+    assert document.startswith("root = Card([map, status, timeline, impact, advice, alternate, sources])\n")
+    assert "SoundMap([], [], [2, 1, 0])" in document
     assert "IncidentTimeline([2, 1, 0])" in document
     assert "ImpactChart([2, 1, 0])" in document
 
@@ -397,11 +398,20 @@ def test_openui_demo_prioritizes_trip_incidents_on_watch():
 def test_openui_demo_clear_uses_the_compact_layout():
     brief = core.Brief.model_validate({**CLAUDE_BRIEF, "status": "clear", "disruptions": []})
     assert list(fake_document(brief, TRIP)) == [
-        "root = Card([hero, route, sources])\n",
-        "hero = StatusHero()\n",
-        'route = RouteLine(["Bainbridge", "downtown Seattle"], ["ferry"])\n',
+        "root = Card([map, status, sources])\n",
+        'map = SoundMap(["Bainbridge", "downtown Seattle"], ["ferry"], [])\n',
+        "status = StatusRing()\n",
         "sources = SourceGrid()\n",
     ]
+
+
+@pytest.mark.parametrize("status", ["clear", "watch", "disrupted"])
+def test_openui_fake_output_always_leads_with_map_and_status(status):
+    brief = core.Brief.model_validate({**CLAUDE_BRIEF, "status": status})
+    root, sound_map, status_ring, *_ = fake_document(brief, TRIP)
+    assert root.startswith("root = Card([map, status,")
+    assert sound_map.startswith("map = SoundMap(")
+    assert status_ring == "status = StatusRing()\n"
 
 
 def test_rate_limit_returns_429(monkeypatch):

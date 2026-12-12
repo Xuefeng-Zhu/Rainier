@@ -1,13 +1,15 @@
-import { createElement as h } from "https://esm.sh/react@19.2.9?target=es2022";
+import { createElement as h, useEffect, useState } from "https://esm.sh/react@19.2.9?target=es2022";
 import { createRoot } from "https://esm.sh/react-dom@19.2.9/client?target=es2022&deps=react@19.2.9";
 import { createLibrary, createParser, defineComponent, Renderer } from "https://esm.sh/@openuidev/react-lang@1.3.0?target=es2022&deps=react@19.2.9,react-dom@19.2.9,zod@4.1.12,@openuidev/lang-core@1.3.0";
 import { z } from "https://esm.sh/zod@4.1.12/v4?target=es2022";
 
+import { SoundMapView, useReducedMotion } from "./sound-map.js";
+
 const verdicts = {
-  clear: ["Clear", "ok", "✓"], watch: ["Watch", "warn", "!"], disrupted: ["Disrupted", "cancel", "×"],
+  clear: ["Clear", "ok", .33], watch: ["Watch", "warn", .66], disrupted: ["Disrupted", "cancel", 1],
 };
 const severityLevels = {
-  info: ["Info", 1, "info"], minor: ["Minor", 2, "warn"], major: ["Major", 3, "cancel"],
+  info: ["Info", "info"], minor: ["Minor", "warn"], major: ["Major", "cancel"],
 };
 const travelModes = ["ferry", "bridge", "road", "rail", "bus", "walk", "unspecified"];
 const clockPattern = /\b(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])\.?\s*m\.?\b\.?/gi;
@@ -18,8 +20,10 @@ function clockMinutes(match) {
 
 function tripDeparture(trip) {
   const clocks = [...trip.matchAll(clockPattern)];
-  if (clocks.length !== 1 || /\b(?:arriv\w*|by|before|after|between)\b/i.test(trip)) return null;
+  if (clocks.length !== 1) return null;
   const clock = clocks[0];
+  const before = trip.slice(0, clock.index);
+  if (/\barriv\w*\b/i.test(before) || /\b(?:by|before|after|between)\s*$/i.test(before)) return null;
   return [clock[0], clockMinutes(clock)];
 }
 
@@ -32,7 +36,10 @@ function incidentClock(timing) {
 }
 
 function label(text, max = 180) {
-  return text?.length > max ? text.slice(0, max - 1).trimEnd() + "…" : text;
+  if (!text || text.length <= max) return text;
+  const clipped = text.slice(0, max - 1).trimEnd();
+  const boundary = clipped.lastIndexOf(" ");
+  return (boundary > max * .75 ? clipped.slice(0, boundary) : clipped) + "…";
 }
 
 function chip(text, tone) {
@@ -48,8 +55,72 @@ function stepList(steps) {
     steps.map((step, index) => h("li", { key: index }, label(step, 280))));
 }
 
-function briefLibrary({ brief, sources, trip = "", snapshot = {} }, citations) {
-  const [verdict, tone, symbol] = verdicts[brief.status];
+const pacificClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles", hour: "numeric", minute: "2-digit", hour12: true,
+});
+
+function offsetFrom(minutes, center) {
+  return ((minutes - center + 2160) % 1440) - 720;
+}
+
+function formatClock(minutes) {
+  const clock = (minutes + 1440) % 1440;
+  return `${Math.floor(clock / 60) % 12 || 12}:${String(clock % 60).padStart(2, "0")} ${clock < 720 ? "AM" : "PM"}`;
+}
+
+function TimeAxis({ departure, timed }) {
+  const [now, setNow] = useState(() => pacificClock.format(new Date()));
+  useEffect(() => {
+    const id = setInterval(() => setNow(pacificClock.format(new Date())), 15000);
+    return () => clearInterval(id);
+  }, []);
+  const center = departure?.[1] ?? incidentClock(now);
+  const radius = Math.min(720, Math.max(60,
+    ...timed.map(({ time }) => Math.ceil(Math.abs(offsetFrom(time, center)) / 30) * 30)));
+  const nowOffset = offsetFrom(incidentClock(now), center);
+  const position = (offset) => `${50 + 46 * Math.max(-1, Math.min(1, offset / radius))}%`;
+  const displayTimes = [...new Set(timed.map(({ time }) => time))];
+  return h("div", { className: "generated-time-axis" },
+    h("div", { className: "generated-time-key" },
+      h("span", null, h("i", { className: "generated-now-pin" }), `Now · ${now} PT`),
+      departure && h("span", null, h("i", { className: "generated-departure-pin" }), `Departure · ${departure[0]}`)),
+    h("div", { className: "generated-axis-plot", "aria-hidden": true },
+      h("div", { className: "generated-axis-line" }),
+      h("i", { className: "generated-now-pin", style: { left: position(nowOffset) },
+        "data-outside": nowOffset < -radius ? "before" : nowOffset > radius ? "after" : undefined }),
+      departure && h("i", { className: "generated-departure-pin", style: { left: "50%" } }),
+      displayTimes.map((time, index) => {
+        const group = timed.filter((item) => item.time === time);
+        const severity = ["major", "minor", "info"].find((level) => group.some((item) => item.severity === level));
+        return h("i", { key: time, className: "generated-axis-incident tone-" + severityLevels[severity][1],
+          style: { left: position(offsetFrom(time, center)), "--pin-delay": `${index * 120}ms` },
+          title: group.map((item) => label(item.title, 130)).join(" · ") });
+      })),
+    h("div", { className: "generated-axis-times mono", "aria-hidden": true },
+      h("span", null, formatClock(center - radius)), h("span", null, formatClock(center + radius))));
+}
+
+function ConfidenceNumber({ confidence }) {
+  const reducedMotion = useReducedMotion();
+  const [value, setValue] = useState(0);
+  useEffect(() => {
+    if (reducedMotion || !confidence) return;
+    const start = performance.now();
+    let frame;
+    const count = (now) => {
+      const progress = Math.min(1, (now - start) / 1050);
+      setValue(Math.round(confidence * (1 - (1 - progress) ** 3)));
+      if (progress < 1) frame = requestAnimationFrame(count);
+    };
+    frame = requestAnimationFrame(count);
+    return () => cancelAnimationFrame(frame);
+  }, [confidence, reducedMotion]);
+  return h("strong", { className: "generated-confidence-number", "aria-hidden": true },
+    confidence === null ? "—" : `${reducedMotion ? confidence : value}%`);
+}
+
+function briefLibrary({ brief, sources = [], trip = "", snapshot = {} }, citations) {
+  const [verdict, tone, sweep] = verdicts[brief.status];
   const plan = brief.status === "clear" ? null : brief.plan_b;
   const departure = tripDeparture(trip);
   const define = (name, schema, component) => defineComponent({
@@ -65,35 +136,38 @@ function briefLibrary({ brief, sources, trip = "", snapshot = {} }, citations) {
   const incidents = (indexes) => [...new Set(indexes)].flatMap((i) =>
     brief.disruptions[i] ? [{ ...brief.disruptions[i], index: i }] : []);
 
-  const StatusHero = define("StatusHero", {}, () =>
-    h("div", { className: "generated-hero tone-" + tone },
-      h("span", { className: "generated-signal", "aria-hidden": true }, symbol),
-      h("div", null,
-        h("p", { className: "mono generated-verdict" }, verdict),
-        h("h3", null, label(brief.headline)),
-        brief.status === "clear" && stepList(brief.advice))));
-
-  const RouteLine = define("RouteLine", {
+  const SoundMap = define("SoundMap", {
     stops: z.array(z.string().trim().min(1).max(100)).max(5),
     modes: z.array(z.enum(travelModes)).max(4),
+    indexes: incidentIndexes,
   }, ({ props }) => {
     const tripText = trip.toLowerCase();
     const { stops, modes } = props;
     const valid = stops.length >= 2 && stops.length === modes.length + 1 &&
       stops.every((stop) => tripText.includes(stop.toLowerCase()));
-    if (!valid) return trip ? panel("generated-route", "Requested trip", h("p", null, label(trip))) : null;
-    return panel("generated-route", "Route",
-      h("ol", { className: "generated-route-stops" }, stops.map((stop, index) => {
-        const mode = modes[index - 1];
-        const legAlert = mode && brief.disruptions.some((item) =>
-          item.mode === mode && item.affects_user);
-        const legTone = legAlert || brief.status === "clear" ? tone : "info";
-        return h("li", { key: index },
-          index > 0 && h("span", { className: "generated-leg mono tone-" + legTone },
-            mode === "unspecified" ? "" : mode,
-            legAlert && h("span", { className: "generated-dot", role: "img", "aria-label": "Mode advisory" })),
-          h("span", { className: "generated-stop" }, stop));
-      })));
+    return h(SoundMapView, { trip, stops: valid ? stops : [], modes: valid ? modes : [],
+      incidents: incidents(props.indexes), plan, citation, label });
+  });
+
+  const StatusRing = define("StatusRing", {}, () => {
+    const available = sources.filter(({ ok }) => ok).length;
+    const confidence = sources.length ? Math.round(100 * available / sources.length) : null;
+    return h("section", { className: "generated-panel generated-status-ring tone-" + tone },
+      h("div", { className: "generated-gauge", style: { "--gauge-end": 100 - 75 * sweep } },
+        h("svg", { viewBox: "0 0 160 160", "aria-hidden": true },
+          h("circle", { className: "generated-gauge-ticks", cx: 80, cy: 80, r: 76, pathLength: 100 }),
+          h("circle", { className: "generated-gauge-track", cx: 80, cy: 80, r: 65, pathLength: 100 }),
+          h("circle", { className: "generated-gauge-value", cx: 80, cy: 80, r: 65, pathLength: 100 })),
+        h("div", { className: "generated-gauge-readout" },
+          h(ConfidenceNumber, { confidence }),
+          h("span", { className: "sr-only" }, confidence === null ? "Source confidence unavailable" : `${confidence}% source confidence`),
+          h("span", { className: "mono", "aria-hidden": true }, "Source confidence"))),
+      h("div", { className: "generated-ring-copy" },
+        h("p", { className: "mono generated-verdict" }, verdict),
+        h("h3", null, label(brief.headline)),
+        h("p", { className: "generated-caption" }, sources.length
+          ? `${available} of ${sources.length} source checks available` : "No source checks reported"),
+        brief.status === "clear" && stepList(brief.advice)));
   });
 
   const IncidentTimeline = define("IncidentTimeline", { indexes: incidentIndexes }, ({ props }) => {
@@ -101,19 +175,17 @@ function briefLibrary({ brief, sources, trip = "", snapshot = {} }, citations) {
     const timed = [];
     const untimed = [];
     for (const item of entries) {
-      const time = departure ? incidentClock(item.when) : null;
+      const time = incidentClock(item.when);
       if (time === null) untimed.push(item);
       else timed.push({ ...item, time });
     }
-    if (departure) timed.push({ time: departure[1], isDeparture: true });
-    timed.sort((a, b) => a.time - b.time || Number(!!b.isDeparture) - Number(!!a.isDeparture));
+    timed.sort((a, b) => departure
+      ? offsetFrom(a.time, departure[1]) - offsetFrom(b.time, departure[1])
+      : a.time - b.time);
 
     const row = (item) => {
-      if (item.isDeparture) return h("li", { key: "departure", className: "generated-departure" },
-        h("span", { className: "mono" }, "Requested departure"),
-        h("strong", null, departure[0]));
-      const [, , itemTone] = severityLevels[item.severity];
-      const offset = item.time === undefined ? null : item.time - departure[1];
+      const [, itemTone] = severityLevels[item.severity];
+      const offset = !departure || item.time === undefined ? null : offsetFrom(item.time, departure[1]);
       return h("li", { key: item.index, className: "tone-" + itemTone },
         h("div", { className: "generated-meta" },
           h("span", { className: "mono" }, label(item.when, 100),
@@ -125,10 +197,9 @@ function briefLibrary({ brief, sources, trip = "", snapshot = {} }, citations) {
         citation(item.source_url, "Source ↗"));
     };
     return panel("generated-timeline", "Incident timeline",
-      timed.length > 1 && h("p", { className: "generated-caption" }, "Ordered by clock time"),
+      h(TimeAxis, { departure, timed }),
       timed.length > 0 && h("ol", { className: "generated-track" }, timed.map(row)),
-      timed.length > 0 && untimed.length > 0 &&
-        h("p", { className: "generated-caption" }, "Other incident timing"),
+      untimed.length > 0 && h("p", { className: "generated-caption" }, "Other incident timing"),
       untimed.length > 0 && h("ul", { className: "generated-track" }, untimed.map(row)),
       !entries.length && h("p", { className: "generated-caption" }, "No incidents in this brief."));
   });
@@ -136,16 +207,32 @@ function briefLibrary({ brief, sources, trip = "", snapshot = {} }, citations) {
   const ImpactChart = define("ImpactChart", { indexes: incidentIndexes }, ({ props }) => {
     const entries = incidents(props.indexes);
     if (!entries.length) return null;
-    return panel("generated-impact", "Incident severity",
-      h("ul", { className: "generated-bars" }, entries.map((item) => {
-        const [level, width, itemTone] = severityLevels[item.severity];
-        return h("li", { key: item.index, className: "tone-" + itemTone },
-          h("div", { className: "generated-meta" },
-            h("span", { className: "mono" }, item.mode), chip(level, itemTone)),
-          h("strong", null, label(item.title, 130)),
+    const modes = ["ferry", "bridge", "rail", "bus", "road", "weather"]
+      .filter((mode) => mode !== "weather" || entries.some((item) => item.mode === mode))
+      .map((mode) => {
+        const items = entries.filter((item) => item.mode === mode);
+        const levels = ["major", "minor", "info"].map((severity) => ({
+          severity, count: items.filter((item) => item.severity === severity).length,
+        }));
+        return { mode, levels, total: items.length };
+      });
+    const maximum = Math.max(...modes.map(({ total }) => total));
+    return panel("generated-impact", "Severity by mode",
+      h("ul", { className: "generated-impact-legend" }, Object.entries(severityLevels).reverse()
+        .map(([severity, [title, itemTone]]) => h("li", { key: severity, className: "tone-" + itemTone },
+          h("i", { className: "generated-dot", "aria-hidden": true }), title))),
+      h("ul", { className: "generated-bars" }, modes.map(({ mode, levels, total }, i) =>
+        h("li", { key: mode },
+          h("span", { className: "mono" }, mode),
           h("div", { className: "generated-bar", "aria-hidden": true },
-            [1, 2, 3].map((segment) => h("i", { key: segment, "data-filled": segment <= width }))));
-      })));
+            h("div", { style: { "--bar-delay": `${i * 95}ms` } },
+              levels.map(({ severity, count }) => count > 0 && h("i", {
+                key: severity, className: "tone-" + severityLevels[severity][1],
+                style: { flexBasis: `${100 * count / maximum}%` },
+              })))),
+          h("span", { className: "generated-bar-count" }, total),
+          total > 0 && h("span", { className: "sr-only" },
+            levels.filter(({ count }) => count).map(({ count, severity }) => `${count} ${severity}`).join(", "))))));
   });
 
   const AdviceSteps = define("AdviceSteps", {}, () =>
@@ -175,13 +262,15 @@ function briefLibrary({ brief, sources, trip = "", snapshot = {} }, citations) {
       feeds.length > 0 && h("p", { className: "generated-caption" }, `${live} of ${feeds.length} checks available`),
       h("ul", { className: "generated-source-grid" },
         feeds.map((source) => {
-          const [state, sourceTone] = source.ok ? ["Checked", "ok"]
+          const [state, sourceTone] = source.ok ? ["Verified", "ok"]
             : Object.hasOwn(snapshot, source.id) ? ["Stale", "warn"] : ["Unavailable", "cancel"];
           const name = label(source.name ?? source.id, 110);
           const [title] = name.split(" · ", 1);
           return h("li", { key: source.id, className: "tone-" + sourceTone },
             h("span", { className: "generated-source-state mono" },
-              h("i", { className: "generated-dot", "aria-hidden": true }), state),
+              h("i", { className: "generated-dot", "aria-hidden": true }), state,
+              source.ok && h("svg", { className: "generated-source-check", viewBox: "0 0 16 16", "aria-hidden": true },
+                h("path", { d: "m3 8 3 3 7-7", pathLength: 1 }))),
             citation(source.url, name) ?? h("span", { title: name }, title));
         }),
         Array.from(extra, ([url, name]) => {
@@ -192,7 +281,7 @@ function briefLibrary({ brief, sources, trip = "", snapshot = {} }, citations) {
       !feeds.length && !extra.size && h("p", { className: "generated-caption" }, "No sources in this brief."));
   });
 
-  const children = [StatusHero, RouteLine, IncidentTimeline, ImpactChart, AdviceSteps, PlanSteps, SourceGrid];
+  const children = [SoundMap, StatusRing, IncidentTimeline, ImpactChart, AdviceSteps, PlanSteps, SourceGrid];
   const Card = define("Card", { children: z.array(z.union(children.map((child) => child.ref))).max(7) },
     ({ props, renderNode }) => h("div", { className: "generated-card", "data-verdict": brief.status },
       renderNode(props.children)));
@@ -241,7 +330,8 @@ export async function renderBriefUI(container, result, citations, signal, onFail
   signal.addEventListener("abort", () => root.unmount(), { once: true });
 
   let response = "";
-  function render(isStreaming) {
+  let streamedLength = 0;
+  function render(response, isStreaming) {
     root.render(h(Renderer, {
       response, library, isStreaming,
       onError: (errors) => {
@@ -254,7 +344,11 @@ export async function renderBriefUI(container, result, citations, signal, onFail
     signal.throwIfAborted();
     response += text;
     if (response.length > 16000) throw new Error("OpenUI brief is too long");
-    render(true);
+    const lastLine = response.lastIndexOf("\n") + 1;
+    if (lastLine > streamedLength) {
+      streamedLength = lastLine;
+      render(response.slice(0, lastLine), true);
+    }
   }
   signal.throwIfAborted();
   const { root: card, meta } = createParser(library.toJSONSchema(), library.root).parse(response);
@@ -262,5 +356,5 @@ export async function renderBriefUI(container, result, citations, signal, onFail
       meta.incomplete || meta.unresolved.length || meta.orphaned.length || meta.errors.length) {
     throw new Error("Invalid OpenUI brief");
   }
-  render(false);
+  render(response, false);
 }

@@ -113,7 +113,7 @@ async function generateBrief() {
   generativeRequest = request;
   generativeRetry.hidden = true;
   generativeView.dataset.state = "loading";
-  generativeStatus.textContent = "Generating your brief…";
+  generativeStatus.textContent = result.demo_mode ? "Streaming from Claude… (demo)" : "Streaming from Claude…";
   generativeStatus.hidden = false;
 
   const fallback = (error) => {
