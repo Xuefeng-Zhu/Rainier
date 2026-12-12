@@ -43,7 +43,23 @@
       <section class="hero" aria-labelledby="verdict">
         <h1 id="verdict" tabindex="-1">Check your trip.</h1>
         <p id="trip-copy" class="trip-copy">Live ferry, bridge, road, and transit updates.</p>
+        <ul id="hero-stats" class="stats" hidden></ul>
       </section>
+
+      <form id="trip-form" class="trip-form frosted">
+        <label for="trip">Your trip</label>
+        <div class="trip-controls">
+          <input id="trip" name="trip" type="text" maxlength="500" required
+                 placeholder="e.g. Bainbridge to Seattle, 7:55 am">
+          <button id="submit" class="primary" type="submit">Check trip <span aria-hidden="true">→</span></button>
+        </div>
+        <div class="presets" role="group" aria-label="Suggested trips">
+          <button type="button" data-trip="Bainbridge → downtown Seattle, 7:55 am ferry">Bainbridge → Seattle</button>
+          <button type="button" data-trip="Redmond → South Lake Union via SR 520">Redmond → SLU via SR 520</button>
+          <button type="button" data-trip="West Seattle → downtown Seattle">West Seattle → Downtown</button>
+          <button type="button" data-trip="Fauntleroy → Vashon ferry">Fauntleroy → Vashon</button>
+        </div>
+      </form>
 
       <p id="announcement" class="sr-only" role="status"></p>
       <div id="results" hidden>
@@ -52,7 +68,7 @@
           <p id="headline" class="crossing-headline"></p>
           <ul id="advice" class="advice"></ul>
           <div class="journey-actions">
-            <a href="#trip">Edit trip</a>
+            <a href="#trip" id="edit-trip">Edit trip</a>
             <button id="recheck" type="button">Recheck</button>
           </div>
         </section>
@@ -85,9 +101,19 @@
         </div>
 
         <section class="updates" aria-labelledby="updates-title">
-          <h2 id="updates-title">What changed</h2>
+          <h2 id="updates-title">On your trip</h2>
           <p id="monitor" class="monitor" hidden></p>
           <ul id="updates-list" class="alert-list frosted"></ul>
+          <details id="elsewhere" class="disclosure-panel" hidden>
+            <summary>
+              <span class="summary-label">
+                <svg class="icon" aria-hidden="true"><use href="#icon-trace"></use></svg>
+                <span id="elsewhere-title">Elsewhere on the system</span>
+              </span>
+              <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+            </summary>
+            <ul id="elsewhere-list" class="alert-list quiet"></ul>
+          </details>
         </section>
 
         <details id="sources" class="disclosure-panel" hidden>
@@ -114,20 +140,6 @@
         <button id="retry" class="secondary" type="button">Try again</button>
       </section>
 
-      <form id="trip-form" class="trip-form frosted">
-        <label for="trip">Your trip</label>
-        <div class="trip-controls">
-          <input id="trip" name="trip" type="text" maxlength="500" required
-                 placeholder="e.g. Bainbridge to Seattle, 7:55 am">
-          <button id="submit" class="primary" type="submit">Check trip <span aria-hidden="true">→</span></button>
-        </div>
-        <div class="presets" role="group" aria-label="Suggested trips">
-          <button type="button" data-trip="Bainbridge → downtown Seattle, 7:55 am ferry">Bainbridge → Seattle</button>
-          <button type="button" data-trip="Redmond → South Lake Union via SR 520">Redmond → SLU via SR 520</button>
-          <button type="button" data-trip="West Seattle → downtown Seattle">West Seattle → Downtown</button>
-          <button type="button" data-trip="Fauntleroy → Vashon ferry">Fauntleroy → Vashon</button>
-        </div>
-      </form>
     </main>
 
     <footer class="site-footer wrap">

@@ -270,9 +270,35 @@ details[open] > summary > .chevron { transform: rotate(180deg); }
 .source-list li { display: flex; gap: 7px; flex-wrap: wrap; padding-block: 5px; font-size: .8rem; overflow-wrap: anywhere; }
 
 .trip-form { padding: 15px; }
-main:has(#results:not([hidden]), #loading:not([hidden]), #error:not([hidden])) .trip-form {
-  margin-top: 18px;
+#results, .feedback { margin-top: 14px; }
+.stats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.stat {
+  padding: 5px 9px;
+  border: 1px solid #daeaff29;
+  border-radius: 999px;
+  background: #111d2ae8;
+  color: var(--marker, var(--muted));
+  font-size: .8rem;
+  font-weight: 700;
 }
+.stat.tone-warn, .stat.tone-cancel, .stat.tone-ok { background: color-mix(in srgb, var(--marker) 16%, #111d2a); border-color: color-mix(in srgb, var(--marker) 40%, transparent); }
+.alert-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.alert-list.quiet { margin: 0; border-top: 1px solid var(--rule); }
+.quiet .alert { padding-block: 9px; opacity: .86; }
+.quiet .alert h3 { font-size: .86rem; font-weight: 600; }
+.quiet .alert-icon { width: 22px; height: 22px; background: none; }
+.quiet .alert { grid-template-columns: 22px minmax(0, 1fr) auto; }
+.updates .disclosure-panel { margin-top: 10px; }
+/* After a result the form is a compact "change trip" bar above the details. */
+main:has(#results:not([hidden])) .trip-form { padding-block: 11px; }
+main:has(#results:not([hidden])) .trip-form label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+main:has(#results:not([hidden])) .presets { flex-wrap: nowrap; overflow-x: auto; display: flex; scrollbar-width: none; }
+main:has(#results:not([hidden])) .presets button { flex: none; white-space: nowrap; }
 .trip-form label { display: block; margin-bottom: 7px; font-size: .94rem; font-weight: 700; }
 .trip-controls { display: flex; gap: 7px; }
 .trip-controls input {
@@ -337,6 +363,7 @@ main:has(#results:not([hidden]), #loading:not([hidden]), #error:not([hidden])) .
 
 @media (max-width: 480px) {
   .trip-controls { display: grid; }
+  .hero[data-state="result"] h1 { font-size: clamp(3rem, 14vw, 4.2rem); }
   .presets { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .presets button { overflow-wrap: anywhere; }
 }

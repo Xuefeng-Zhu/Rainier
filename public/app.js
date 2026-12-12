@@ -194,20 +194,28 @@ function renderUpdates(result, trip, entries) {
   const { brief, changed, first_check: firstCheck, sources } = result;
   const sourceNames = new Map(sources.map((source) => [source.id, source.name]));
   const changesWithNewAlerts = new Set();
-  const rows = entries.map(({ item, tag }) => {
+  const onRoute = ({ item, tag }) => item.affects_user || tag === "NEW";
+  const buildRow = ({ item, tag }, compact) => {
     if (tag === "NEW") changesWithNewAlerts.add(item.source_id);
     const details = element("div", "alert-meta");
     const source = element("p");
     source.append(sourceLink(item.source_url, sourceNames.get(item.source_id) || "Source"));
     if (item.affects_user) source.append(" · Affects your trip");
     details.append(source);
-    const timing = [item.where, item.when].filter(Boolean).join(" · ");
+    const timing = [item.where, compact ? "" : item.when].filter(Boolean).join(" · ");
     if (timing) details.append(element("p", "", timing));
-    if (item.summary && item.summary !== item.title) details.append(element("p", "", item.summary));
+    if (!compact && item.summary && item.summary !== item.title) details.append(element("p", "alert-summary", item.summary));
     if (item.alternative) details.append(element("p", "", "Alternative · " + item.alternative));
     const modeIcon = ["RESOLVED", "CANCELLED"].includes(tag) ? null : modeIcons[item.mode];
     return alertRow(tag, item.title, details, modeIcon);
-  });
+  };
+  const rows = entries.filter(onRoute).map((entry) => buildRow(entry, false));
+  const others = entries.filter((entry) => !onRoute(entry));
+  const elsewhere = others.map((entry) => buildRow(entry, true));
+  $("elsewhere-list").replaceChildren(...elsewhere);
+  $("elsewhere").hidden = !others.length;
+  $("elsewhere").open = false;
+  $("elsewhere-title").textContent = `Elsewhere on the system (${others.length})`;
 
   for (const source of sources) {
     if (!changed.includes(source.id) || changesWithNewAlerts.has(source.id)) continue;
@@ -221,7 +229,11 @@ function renderUpdates(result, trip, entries) {
     rows.push(alertRow("CLEAR", "No active disruptions reported for your trip",
       element("p", "alert-meta", "Based on the sources checked.")));
   }
-  if (!rows.length) rows.push(element("li", "empty", "No disruptions to display from this check."));
+  if (!rows.length) {
+    rows.push(element("li", "empty", others.length
+      ? "Nothing reported for your route. Unrelated alerts are listed below."
+      : "No disruptions to display from this check."));
+  }
   $("updates-list").replaceChildren(...rows);
 
   const notes = [];
@@ -234,6 +246,16 @@ function renderUpdates(result, trip, entries) {
   if (gaps) notes.push(`${gaps} ${gaps === 1 ? "source was" : "sources were"} unavailable.`);
   $("monitor").textContent = notes.join(" ");
   $("monitor").hidden = !notes.length;
+
+  const stats = [];
+  const mine = entries.filter(onRoute).length;
+  stats.push([mine ? `${mine} on your route` : "Route looks clean", mine ? (brief.status === "disrupted" ? "cancel" : "warn") : "ok"]);
+  if (others.length) stats.push([`${others.length} elsewhere`, ""]);
+  const live = sources.filter((source) => source.ok).length;
+  stats.push([`${live}/${sources.length} sources live`, live === sources.length ? "" : "warn"]);
+  if (!firstCheck && changed.length) stats.push([`${changed.length} changed`, "warn"]);
+  $("hero-stats").replaceChildren(...stats.map(([text, tone]) => element("li", "stat" + (tone ? " tone-" + tone : ""), text)));
+  $("hero-stats").hidden = false;
 
   previousTrip = trip;
   previousDisruptions = new Set(entries.map(({ item }) => disruptionKey(item)));
@@ -314,6 +336,7 @@ async function checkTrip(trip) {
   controls.forEach((control) => { control.disabled = true; });
   $("error").hidden = true;
   $("results").hidden = true;
+  $("hero-stats").hidden = true;
   $("checked-at").hidden = true;
   hero.dataset.state = "checking";
   verdict.className = "";
@@ -384,6 +407,13 @@ for (const id of ["recheck", "retry"]) {
     checkTrip(lastRequestedTrip);
   });
 }
+
+$("edit-trip").addEventListener("click", (event) => {
+  event.preventDefault();
+  tripInput.scrollIntoView({ block: "center", behavior: "smooth" });
+  tripInput.focus({ preventScroll: true });
+  tripInput.select();
+});
 
 fetch("/api/health")
   .then((response) => response.ok ? response.json() : null)
