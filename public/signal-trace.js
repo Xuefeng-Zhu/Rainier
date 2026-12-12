@@ -1,5 +1,14 @@
 import { mapPlaces, places } from "./sound-geometry.js";
 
+export function addTavilyBadge(container, name, simulated) {
+  const label = simulated ? `${name} (demo)` : name;
+  if ([...container.children].some((badge) => badge.textContent === label)) return;
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  badge.textContent = label;
+  container.append(badge);
+}
+
 export async function readTripResponse(response, onProgress) {
   if (!response.ok) throw new Error("Try again in a moment.", { cause: response });
   if (!response.headers.get("Content-Type")?.includes("text/event-stream")) return response.json();
@@ -34,6 +43,7 @@ export function createSignalTrace(element, safeUrl) {
   const paths = document.getElementById("signal-paths");
   const node = document.getElementById("signal-node");
   const status = document.getElementById("signal-status");
+  const capabilities = document.getElementById("signal-capabilities");
   const ferry = document.getElementById("sailing-ferry");
   const sources = new Map();
   let route = [];
@@ -43,6 +53,7 @@ export function createSignalTrace(element, safeUrl) {
     sources.clear();
     paths.replaceChildren();
     log.replaceChildren();
+    capabilities.replaceChildren();
     node.closest(".signal-scope").hidden = sample;
     status.closest(".signal-trace").hidden = sample;
     node.textContent = demo ? "Demo" : "Claude";
@@ -50,6 +61,8 @@ export function createSignalTrace(element, safeUrl) {
   }
 
   function record(step) {
+    const capability = { "tavily.search": "Search", "tavily.extract": "Extract" }[step.tool];
+    if (capability) addTavilyBadge(capabilities, capability, step.simulated);
     const sample = step.simulated ? "Demo · " : "";
     const label = sample + step.tool;
     const candidates = step.sources.flatMap((source) => {

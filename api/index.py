@@ -14,9 +14,10 @@ from collections import defaultdict, deque
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, model_validator
 
 from api.brief_ui import FollowUp, stream_brief_ui
+from api.deep_dive import ResearchTimeout, deep_dive
 from api.radar import DEMO_TRIP, Brief, RadarError, demo_disruption, demo_mode, radar
 
 app = FastAPI(title="Rainier", description="Puget Sound commute radar")
@@ -60,10 +61,20 @@ def rate_limit(request: Request) -> None:
         hits.append(now)
 
 
+TripText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
 class RadarRequest(BaseModel):
-    trip: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    trip: TripText
     prev: dict[str, str] | None = Field(default=None, max_length=20)
     demo_sample: bool = False
+
+
+class DeepDiveRequest(BaseModel):
+    trip: TripText
+    brief: Brief
+    departure: AwareDatetime | None = None
+    resume_token: str | None = Field(default=None, max_length=256)
 
 
 class BriefUIRequest(BaseModel):
@@ -139,6 +150,17 @@ async def stream_trip(request: RadarRequest):
         await worker
     finally:
         worker.cancel()
+
+
+@app.post("/api/deep-dive", dependencies=[Depends(rate_limit)])
+async def research_trip(request: DeepDiveRequest) -> dict:
+    try:
+        return await deep_dive(request.trip, request.brief, request.departure, request.resume_token)
+    except ResearchTimeout as exc:
+        headers = {"X-Radar-Research-Resume": exc.resume_token} if exc.resume_token else None
+        raise HTTPException(status_code=exc.status_code, detail=str(exc), headers=headers) from exc
+    except RadarError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
 @app.post("/api/brief-ui", dependencies=[Depends(rate_limit)])

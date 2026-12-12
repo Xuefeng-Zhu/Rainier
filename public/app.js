@@ -1,7 +1,7 @@
 import { renderConditions } from "./weather.js";
 import { createWeatherScene } from "./weather-scene.js";
 import { mountLanding } from "./landing.js";
-import { createSignalTrace, readTripResponse } from "./signal-trace.js";
+import { addTavilyBadge, createSignalTrace, readTripResponse } from "./signal-trace.js";
 import { createDepartureScenarios, departureLabel, firstOffset, lastOffset, statusLabels } from "./what-if.js";
 import { setupSoundEffects } from "./sound-effects.js";
 import { shareBriefCard } from "./share-card.js";
@@ -76,6 +76,8 @@ let checking = false;
 let receivedBrief = false;
 let latestResult = null;
 let generativeRequest = null;
+let deepDiveRequest = null;
+let deepDiveResume = null;
 let generativeReady = false;
 let departureScenarios;
 let currentScenario;
@@ -263,13 +265,12 @@ function alertRow(tag, title, details, iconName) {
 function renderUpdates(result, entries) {
   const { brief, changed, first_check: firstCheck, sources } = result;
   const sourceNames = new Map(sources.map((source) => [source.id, source.name]));
-  const changesWithNewAlerts = new Set();
   const onRoute = ({ item, tag }) => item.affects_user || tag === "NEW";
   const buildRow = ({ item, tag }, compact) => {
-    if (tag === "NEW") changesWithNewAlerts.add(item.source_id);
     const details = element("div", "alert-meta");
     const source = element("p");
-    source.append(sourceLink(item.source_url, sourceNames.get(item.source_id) || "Source"));
+    const mode = item.mode[0].toUpperCase() + item.mode.slice(1);
+    source.append(mode + " · ", sourceLink(item.source_url, sourceNames.get(item.source_id) || "Source"));
     if (item.affects_user) source.append(" · Affects your trip");
     details.append(source);
     const timing = [item.where, compact ? "" : item.when].filter(Boolean).join(" · ");
@@ -287,13 +288,6 @@ function renderUpdates(result, entries) {
   const otherLabel = others.some(({ item }) => item.on_route) ? "Other advisories" : "Elsewhere on the system";
   $("elsewhere-title").textContent = `${otherLabel} (${others.length})`;
 
-  for (const source of sources) {
-    if (!changed.includes(source.id) || changesWithNewAlerts.has(source.id)) continue;
-    const details = element("p", "alert-meta");
-    details.append(sourceLink(source.url, source.name));
-    rows.push(alertRow("NEW", "Source updated since your last check", details, "page"));
-  }
-
   const clear = brief.status === "clear" || brief.status === "ok";
   if (clear && !entries.some(({ item, tag }) => item.affects_user && tag !== "RESOLVED")) {
     rows.push(alertRow("CLEAR", "No active disruptions reported for your trip",
@@ -306,16 +300,9 @@ function renderUpdates(result, entries) {
   }
   $("updates-list").replaceChildren(...rows);
 
-  const notes = [];
-  if (!firstCheck) {
-    notes.push(changed.length
-      ? `${changed.length} ${changed.length === 1 ? "source" : "sources"} updated since your last check.`
-      : "No source changes detected since your last check.");
-  }
   const gaps = sources.filter((source) => !source.ok).length;
-  if (gaps) notes.push(`${gaps} ${gaps === 1 ? "source was" : "sources were"} unavailable.`);
-  $("monitor").textContent = notes.join(" ");
-  $("monitor").hidden = !notes.length;
+  $("source-gaps").textContent = `${gaps} ${gaps === 1 ? "source was" : "sources were"} unavailable.`;
+  $("source-gaps").hidden = !gaps;
 
   const stats = [];
   const mine = entries.filter(onRoute).length;
@@ -367,10 +354,26 @@ function renderSources(sources, changed) {
   return targets;
 }
 
-function renderTrace(steps) {
+function renderTrace({ trace: steps = [], tavily_capabilities: capabilities = [], monitor, demo_mode: demo }) {
   const trace = $("trace");
-  trace.hidden = !steps.length;
+  trace.hidden = !steps.length && !capabilities.length;
   trace.open = false;
+  $("trace-capabilities").replaceChildren();
+  for (const name of capabilities) addTavilyBadge($("trace-capabilities"), name, demo);
+
+  const monitorSources = monitor?.sources ?? [];
+  const monitorStatus = {
+    baseline: ["Baseline saved", "info"], changed: ["Changed", "warn"],
+    unchanged: ["Unchanged", "ok"], unavailable: ["Unavailable", "cancel"],
+  };
+  $("monitor-sources").hidden = !monitorSources.length;
+  $("monitor-sources").replaceChildren(...monitorSources.map((source) => {
+    const row = element("li");
+    const [label, tone] = monitorStatus[source.status];
+    row.append(element("span", "", source.name), element("span", "badge tone-" + tone, label));
+    return row;
+  }));
+
   const summary = {
     check_official_sources: (n) => `${n}/4 official pages`,
     search_local_news: (n) => `News search (${n})`,
@@ -395,6 +398,91 @@ function renderTrace(steps) {
     return row;
   }));
 }
+
+function resetDeepDive() {
+  deepDiveRequest?.abort();
+  deepDiveRequest = null;
+  deepDiveResume = null;
+  $("deep-dive-button").disabled = false;
+  $("deep-dive-button").textContent = "Deep dive (Tavily Research)";
+  $("deep-dive-status").textContent = "";
+  for (const id of ["deep-dive-findings", "deep-dive-report"]) {
+    $(id).replaceChildren();
+    $(id).hidden = true;
+  }
+}
+
+$("deep-dive-button").addEventListener("click", async () => {
+  if (!latestResult || deepDiveRequest) return;
+  const resumeToken = deepDiveResume;
+  resetDeepDive();
+  const { trip, brief } = latestResult;
+  const controller = new AbortController();
+  deepDiveRequest = controller;
+  const button = $("deep-dive-button");
+  const status = $("deep-dive-status");
+  button.disabled = true;
+  status.textContent = "Researching your trip…";
+  try {
+    const response = await fetch("/api/deep-dive", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({ trip, brief, departure: brief.departure, resume_token: resumeToken }),
+    });
+    const result = await response.json();
+    if (deepDiveRequest !== controller) return;
+    if (!response.ok) {
+      deepDiveResume = response.headers.get("X-Radar-Research-Resume") || (response.status === 429 && resumeToken);
+      if (deepDiveResume) {
+        button.textContent = "Continue deep dive (Tavily Research)";
+        addTavilyBadge($("trace-capabilities"), "Research", false);
+        $("trace").hidden = false;
+      }
+      throw new Error(response.status === 429 ? rateLimitMessage(response) : result.detail);
+    }
+    const sources = new Map(result.sources.map((source) => [source.number, source]));
+    const citation = (number) => {
+      const source = sources.get(number);
+      const link = sourceLink(source.url, `[${number}]`);
+      link.setAttribute("aria-label", `Source ${number}, ${source.title}`);
+      return link;
+    };
+    const findings = $("deep-dive-findings");
+    findings.replaceChildren(...result.bullets.map((bullet) => {
+      const row = element("li", "", bullet.text);
+      for (const number of new Set(bullet.citations)) row.append(" ", citation(number));
+      return row;
+    }));
+    findings.hidden = !result.bullets.length;
+    status.textContent = result.simulated ? "Demo research findings."
+      : result.bullets.length ? "Deep dive complete." : "Tavily Research report. The brief summary is unavailable.";
+    if (!result.bullets.length) {
+      const report = $("deep-dive-report");
+      report.append(element("p", "research-text", result.report));
+      const links = element("ul");
+      for (const source of sources.values()) {
+        const row = element("li");
+        row.append(sourceLink(source.url, `[${source.number}] ${source.title}`));
+        links.append(row);
+      }
+      report.append(links);
+      report.hidden = false;
+    }
+    addTavilyBadge($("trace-capabilities"), "Research", result.simulated);
+    $("trace").hidden = false;
+  } catch (error) {
+    if (deepDiveRequest === controller) {
+      status.textContent = error instanceof TypeError || error instanceof SyntaxError
+        ? "The deep dive could not load. Try again." : error.message || "Try the deep dive again.";
+    }
+  } finally {
+    if (deepDiveRequest === controller) {
+      deepDiveRequest = null;
+      button.disabled = false;
+    }
+  }
+});
 
 function renderPlanB(plan) {
   $("plan-b").hidden = !plan;
@@ -594,7 +682,12 @@ function renderBrief(result, trip) {
   hero.dataset.state = "result";
   $("trip-copy").textContent = trip;
   renderPlanB(brief.plan_b);
-  renderTrace(result.trace || []);
+  renderTrace(result);
+  const monitorChip = $("monitor");
+  const changed = result.monitor?.changed_count ?? 0;
+  monitorChip.hidden = !result.monitor;
+  monitorChip.className = `badge monitor tone-${changed ? "warn" : "ok"}`;
+  monitorChip.textContent = `Monitor: ${changed} ${changed === 1 ? "source changed" : "sources changed"} since your last check`;
   const targets = renderSources(result.sources, result.changed);
   latestResult = { ...result, trip };
   departureScenarios = createDepartureScenarios(brief, checkedEntries);
@@ -622,6 +715,7 @@ async function checkTrip(trip, sample = false) {
 
   checking = true;
   latestResult = null;
+  resetDeepDive();
   resetGenerativeView();
   generativeView.open = false;
   lastRequestedTrip = trip;

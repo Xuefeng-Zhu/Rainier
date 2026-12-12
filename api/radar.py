@@ -30,6 +30,7 @@ DEFAULT_MODEL = "claude-haiku-5-5"
 MAX_TOOL_TURNS = 6
 CLAUDE_BUDGET_SECONDS = 45  # after this, only submit_brief is offered so the request fits the function limit
 TAVILY_TIMEOUT = 15
+MONITOR_SEARCH_MAX_AGE_HOURS = 24
 logger = logging.getLogger(__name__)
 TAVILY_FAILURES = (
     tavily_errors.BadRequestError, tavily_errors.ForbiddenError,
@@ -187,7 +188,7 @@ def search_results(
 ) -> list[dict]:
     response = client.search(
         query=query, time_range=time_range, include_domains=list(domains),
-        search_depth="advanced", max_results=6, timeout=timeout,
+        search_depth="advanced", max_results=6, timeout=timeout, max_age_hours=MONITOR_SEARCH_MAX_AGE_HOURS,
     )
     return [
         {"url": row["url"], "title": row.get("title") or "",
@@ -315,9 +316,11 @@ class TripCheck:
         self.event_searches: list[dict] = []
         self.progress = progress
         self.simulated = simulated
+        self.tavily_calls: set[str] = set()
 
     def tavily_call(self, tool, context, fetch, *, source_id=None, pages=()):
         # Called inside the cache's fetch callback, so cache hits never look like SDK calls.
+        self.tavily_calls.add(tool)
         if self.progress is None:
             return fetch()
         rows = None
@@ -408,7 +411,7 @@ class TripCheck:
                 response = self.client.search(
                     query=query,
                     topic="general", search_depth="basic", max_results=8, include_domains=list(domains),
-                    timeout=EVENT_TIMEOUT,
+                    timeout=EVENT_TIMEOUT, max_age_hours=MONITOR_SEARCH_MAX_AGE_HOURS,
                 )
                 return [
                     {"url": row["url"], "title": row.get("title") or "", "snippet": (row.get("content") or "")[:1800]}
@@ -929,15 +932,45 @@ def cited_plan_b(brief: Brief, citations: dict[str, list[str]], is_demo: bool) -
     return {**plan.model_dump(), "citations": urls}
 
 
+SR_520 = re.compile(r"\b(?:(?:sr|state route|wa|highway|route)[\s-]*520|520 bridge|evergreen point floating bridge)\b")
+ROAD_ISSUES = {
+    "lanes": re.compile(r"\b(?:lanes? (?:reduc(?:ed|tions?)|restrictions?|clos(?:ed|ures?))|(?:reduced|closed) lanes?)\b"),
+    "closure": re.compile(r"\bclos(?:e[ds]?|ures?|ing)\b"),
+    "delay": re.compile(r"\bdelays?\b"),
+    "maintenance": re.compile(r"\b(?:maintenance|roadwork|construction)\b"),
+}
+
+
+def disruption_issue(disruption: Disruption) -> tuple[str, ...] | None:
+    title = disruption.title.casefold()
+    location = f"{title} {disruption.where.casefold()}"
+    if not SR_520.search(location):
+        return None
+    issue = next((issue for issue, pattern in ROAD_ISSUES.items() if pattern.search(title)), None)
+    if issue is None:
+        return None
+    direction = re.findall(r"\b(?:eastbound|westbound)\b", location)
+    # Keep separately scheduled or directional work as separate incidents.
+    when = disruption.when.casefold()
+    timing = "" if when.startswith(("see source", "bulletin updated")) else when
+    facility = "sr 520 ramp" if re.search(r"\bramps?\b", location) else "sr 520"
+    return (facility, issue, " ".join(sorted(set(direction))), timing,
+            str(disruption.starts_at or ""), str(disruption.ends_at or ""))
+
+
 def cited_disruptions(brief: Brief, citations: dict[str, list[str]], changed: list[str]) -> list[dict]:
     disruptions = []
     titles = set()
+    issues = set()
     for disruption in brief.disruptions:
         ids = citations.get(disruption.source_url)
         title = re.sub(r"[^\w]+", " ", disruption.title.casefold()).strip()
-        if not ids or title in titles:
+        issue = disruption_issue(disruption)
+        if not ids or title in titles or (issue is not None and issue in issues):
             continue
         titles.add(title)
+        if issue is not None:
+            issues.add(issue)
         source_id = disruption.source_id if disruption.source_id in ids else ids[0]
         disruptions.append({
             **disruption.model_dump(mode="json", exclude_defaults=True),
@@ -1034,6 +1067,15 @@ def radar(
 
     snapshot, changed = monitor(feeds, prev or {})
     citations = feed_citations(feeds)
+    disruptions = cited_disruptions(brief, citations, changed)
+    baseline = prev or {}
+    monitored_sources = [{
+        "id": feed["id"],
+        "name": feed["name"],
+        "status": ("unavailable" if feed["hash"] is None else
+                   "baseline" if feed["id"] not in baseline else
+                   "changed" if feed["id"] in changed else "unchanged"),
+    } for feed in feeds]
     checked = datetime.now(PT)
     departure = check.weather.departure if check.weather else departure_time(trip, requested_at)
     checked_at = checked.strftime("%I:%M %p PT, %a %b").lstrip("0")
@@ -1046,13 +1088,18 @@ def radar(
             "departure": departure.isoformat(),
             "checked_time": requested_at.replace(second=0, microsecond=0).isoformat(),
             "weather_hourly": check.weather.hourly if check.weather else [],
-            "disruptions": cited_disruptions(brief, citations, changed),
+            "disruptions": disruptions,
             "plan_b": cited_plan_b(brief, citations, is_demo),
         },
         "snapshot": snapshot,
         "changed": changed,
         "first_check": not prev,
         "demo_mode": is_demo,
+        "monitor": {"changed_count": len(changed), "sources": monitored_sources},
+        "tavily_capabilities": [
+            *(name.title() for name in ("search", "extract") if name in check.tavily_calls),
+            "Monitor", "List",
+        ],
         "sources": [{field: feed[field] for field in ("id", "name", "url", "ok")} for feed in feeds],
         "trace": check.trace,
     }

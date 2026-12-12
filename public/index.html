@@ -150,6 +150,7 @@
         <p id="checking-time" aria-hidden="true">0 s elapsed</p>
         <section class="signal-trace" aria-label="Live tool activity">
           <p id="signal-status" role="status">Waiting for tool activity…</p>
+          <span id="signal-capabilities" class="tavily-badges" aria-label="Tavily capabilities"></span>
           <ol id="signal-log" aria-label="Tool steps"></ol>
         </section>
       </div>
@@ -210,6 +211,13 @@
           <ul id="plan-b-sources" aria-label="Plan B sources" hidden></ul>
         </section>
 
+        <section id="deep-dive" class="deep-dive" aria-label="Deep dive">
+          <button id="deep-dive-button" class="secondary" type="button">Deep dive (Tavily Research)</button>
+          <p id="deep-dive-status" role="status"></p>
+          <ul id="deep-dive-findings" class="deep-dive-findings" aria-label="Deep dive findings" hidden></ul>
+          <div id="deep-dive-report" hidden></div>
+        </section>
+
         <div class="brief-details">
           <details id="generative-view" class="generative-view frosted">
             <summary>
@@ -237,17 +245,20 @@
                 <span>
                   <span>Completed checks</span>
                   <span id="trace-summary"></span>
+                  <span id="trace-capabilities" class="tavily-badges" aria-label="Tavily capabilities"></span>
                 </span>
               </span>
               <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
             </summary>
             <ol id="trace-steps" class="timeline"></ol>
+            <ul id="monitor-sources" class="source-list" aria-label="Monitor source changes" hidden></ul>
           </details>
         </div>
 
         <section class="updates" aria-labelledby="updates-title">
-          <h2 id="updates-title">On your trip</h2>
+          <h2 id="updates-title">Tavily List</h2>
           <p id="monitor" class="monitor" hidden></p>
+          <p id="source-gaps" class="monitor" hidden></p>
           <ul id="updates-list" class="alert-list frosted"></ul>
           <details id="elsewhere" class="disclosure-panel" hidden>
             <summary>
