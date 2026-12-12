@@ -184,7 +184,9 @@ def test_demo_endpoint_caches_and_reports_monitor_changes(monkeypatch, sdk):
 
     with TestClient(app) as client:
         assert client.get("/api/health").json() == {"ok": True, "demo_mode": True, "demo_trip": core.DEMO_TRIP}
-        assert "Sound Check" in client.get("/").text
+        homepage = client.get("/").text
+        assert "<title>Rainier · Puget Sound commute radar</title>" in homepage
+        assert '<meta property="og:title" content="Rainier">' in homepage
         assert client.post("/api/radar", json={"trip": " "}).status_code == 422
 
         response = client.post("/api/radar", json={"trip": TRIP})

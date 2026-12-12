@@ -43,7 +43,7 @@ def test_nws_selects_departure_hour_and_grid_gust_and_caches_http(monkeypatch):
     monkeypatch.setattr(weather, "monotonic", lambda: now[0])
 
     def get(url, *, headers, timeout):
-        assert headers["User-Agent"].startswith("SoundCheck (")
+        assert headers["User-Agent"].startswith("Rainier (")
         assert headers["Accept"] == "application/geo+json"
         assert timeout == 6
         if "/points/" in url:

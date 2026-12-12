@@ -1,4 +1,4 @@
-"""Sound Check tool-use loop, travel feeds, and trip briefs."""
+"""Rainier tool-use loop, travel feeds, and trip briefs."""
 from __future__ import annotations
 
 import hashlib
@@ -211,7 +211,7 @@ def monitor(feeds: list[dict], prev: dict[str, str]) -> tuple[dict[str, str], li
     return snapshot, changed
 
 
-SYSTEM = """You are Sound Check, the Puget Sound commute radar.
+SYSTEM = """You are Rainier, the Puget Sound commute radar.
 Check live sources for the user's trip and departure, then use submit_brief to give a cited travel brief.
 - Call check_official_sources first. Use search_local_news for route-specific coverage beyond the
   official pages or to fill gaps. Use extract_page when a discovered link could clarify timing

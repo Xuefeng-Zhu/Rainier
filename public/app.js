@@ -688,7 +688,7 @@ async function checkTrip(trip, sample = false) {
     $("error-message").textContent = limited
       ? rateLimitMessage(response)
       : unavailable
-        ? "Sound Check is temporarily unavailable. Try again in a moment."
+        ? "Rainier is temporarily unavailable. Try again in a moment."
         : error instanceof SyntaxError || error instanceof TypeError
           ? "We couldn’t read the trip check. Try again in a moment."
           : error.message;

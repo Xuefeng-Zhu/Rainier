@@ -96,6 +96,7 @@
   color: var(--muted);
   animation: chart-title 1s .18s var(--ease-out) both;
 }
+.landing-title p + p { margin-top: 5px; font-size: clamp(.88rem, 1.5vw, 1.05rem); }
 @keyframes chart-title {
   from { transform: translateY(9px); opacity: 0; }
 }

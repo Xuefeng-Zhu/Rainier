@@ -1,4 +1,4 @@
-const filename = "sound-check-brief.png";
+const filename = "rainier-brief.png";
 
 function drawCard({ route, status, time, advice, plan, weather, tone }) {
   const canvas = document.createElement("canvas");
@@ -61,7 +61,7 @@ function drawCard({ route, status, time, advice, plan, weather, tone }) {
   box(48, 48, 984, 1254, panel, 24);
   box(66, 66, 948, 1218, control, 16);
   box(88, 88, 904, 72, accent, 8);
-  text("SOUND CHECK  /  DEPARTURE BOARD", 108, 124, 31, surface, "monospace");
+  text("RAINIER  /  DEPARTURE BOARD", 108, 124, 31, surface, "monospace");
   wrapped(route, 108, 216, 45, ink, 3);
 
   const letters = Array.from(status.toUpperCase());
@@ -86,7 +86,7 @@ function drawCard({ route, status, time, advice, plan, weather, tone }) {
     text(label, 108, y + 34, 26, accent, "monospace");
     wrapped(value, 108, y + 85, 32, ink, 3);
   });
-  text("via Sound Check", 108, 1235, 29, muted);
+  text("via Rainier", 108, 1235, 29, muted);
 
   const png = atob(canvas.toDataURL("image/png").split(",")[1]);
   return new File([Uint8Array.from(png, (byte) => byte.charCodeAt(0))], filename, { type: "image/png" });
@@ -94,7 +94,7 @@ function drawCard({ route, status, time, advice, plan, weather, tone }) {
 
 export async function shareBriefCard(card) {
   const file = drawCard(card);
-  const text = `Running late? Sound Check says: ${card.status} for ${card.route.slice(0, 100)}${card.time ? ` · ${card.time}` : ""}.`;
+  const text = `Running late? Rainier says: ${card.status} for ${card.route.slice(0, 100)}${card.time ? ` · ${card.time}` : ""}.`;
   if (typeof navigator.share === "function" &&
       (typeof navigator.canShare !== "function" || navigator.canShare({ files: [file] }))) {
     try {

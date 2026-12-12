@@ -71,7 +71,8 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
         page.goto(ORIGIN)
         body = page.locator("body")
         playwright.expect(body).to_have_attribute("data-weather", "overcast")
-        playwright.expect(page.get_by_role("heading", name="Sound Check")).to_be_visible()
+        playwright.expect(page.get_by_role("heading", name="Rainier")).to_be_visible()
+        playwright.expect(page.get_by_text("Is the mountain out for your commute?", exact=True)).to_be_visible()
         boats = page.locator(".opening-ferry")
         playwright.expect(boats).to_have_count(5)
         boat = boats.first
@@ -283,7 +284,7 @@ def test_mobile_what_if_sound_and_share(webkit):
 
     try:
         page.goto(ORIGIN)
-        assert page.title() == "Sound Check · Puget Sound commute radar"
+        assert page.title() == "Rainier · Puget Sound commute radar"
         assert page.evaluate("effects.contexts") == 0
         page.locator("#trip").fill("Bainbridge to Seattle, 7:55 am")
         page.locator("#submit").click()
@@ -323,13 +324,13 @@ def test_mobile_what_if_sound_and_share(webkit):
         page.locator("#share-brief").click()
         page.wait_for_function("effects.shares.length === 1")
         caption, mime, width, height = page.evaluate("effects.shares[0]")
-        assert caption.startswith("Running late? Sound Check says: Clear") and "8:40 AM" in caption
+        assert caption.startswith("Running late? Rainier says: Clear") and "8:40 AM" in caption
         assert (mime, width, height) == ("image/png", 1080, 1350)
         page.evaluate("window.downloadInstead = true")
         with page.expect_download() as downloaded:
             page.locator("#share-brief").click()
         download = downloaded.value
-        assert download.suggested_filename == "sound-check-brief.png"
+        assert download.suggested_filename == "rainier-brief.png"
         assert struct.unpack(">II", download.path().read_bytes()[16:24]) == (1080, 1350)
 
         page.locator("#sound-toggle").click()

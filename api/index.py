@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field, StringConstraints, model_validator
 from api.brief_ui import FollowUp, stream_brief_ui
 from api.radar import DEMO_TRIP, Brief, RadarError, demo_disruption, demo_mode, radar
 
-app = FastAPI(title="Sound Check", description="Puget Sound commute radar")
+app = FastAPI(title="Rainier", description="Puget Sound commute radar")
 logger = logging.getLogger(__name__)
 
 

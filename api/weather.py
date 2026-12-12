@@ -19,7 +19,7 @@ from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, StringConstraints
 
 NWS = "https://api.weather.gov"
 HEADERS = {
-    "User-Agent": "SoundCheck (github.com/Xuefeng-Zhu/sound-check)",
+    "User-Agent": "Rainier (github.com/Xuefeng-Zhu/sound-check)",
     "Accept": "application/geo+json",
 }
 TIMEOUT = 6

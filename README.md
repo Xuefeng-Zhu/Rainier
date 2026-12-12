@@ -1,12 +1,14 @@
-# Sound Check
+# Rainier
 
-**Puget Sound commute radar**
+**Is the mountain out for your commute?**
 
-Sound Check checks a Seattle-area trip for ferry, bridge, road, rail, bus, and weather disruptions. Type a trip with a departure time or choose a route preset to get a clear, watch, or disrupted verdict, practical next steps, and source links. Built for Claude Community x Tavily Build Day in Seattle, in the **Ready for Anything** track.
+Live updates for Puget Sound ferries, bridges, roads, and transit.
+
+Rainier checks a Seattle-area trip for ferry, bridge, road, rail, bus, and weather disruptions. Type a trip with a departure time or choose a route preset to get a clear, watch, or disrupted verdict, practical next steps, and source links. Built for Claude Community x Tavily Build Day in Seattle, in the **Ready for Anything** track.
 
 ## How it works
 
-Sound Check uses the official Anthropic and Tavily Python SDKs. Claude runs a tool-use loop of up to six turns, starting with the official pages and choosing follow-up searches or extractions based on the trip. The **How Claude checked** timeline shows each call, its arguments, result count, and elapsed time. [Claude tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview) · [Tavily Python SDK](https://docs.tavily.com/sdk/python/reference)
+Rainier uses the official Anthropic and Tavily Python SDKs. Claude runs a tool-use loop of up to six turns, starting with the official pages and choosing follow-up searches or extractions based on the trip. The **How Claude checked** timeline shows each call, its arguments, result count, and elapsed time. [Claude tool use](https://platform.claude.com/docs/en/agents-and-tools/tool-use/overview) · [Tavily Python SDK](https://docs.tavily.com/sdk/python/reference)
 
 - **Extract** powers `check_official_sources`, which reads Washington State Ferries bulletins, Sound Transit service alerts, King County Metro advisories, and WSDOT news. Claude can use `extract_page` to read a URL returned by an earlier tool.
 - **Search** powers `search_local_news`, which defaults to a week of results from regional agencies and local outlets. The server caches the results of matching Search and Extract calls in memory for 60 seconds per worker.

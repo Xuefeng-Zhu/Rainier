@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 ## What this is
-Sound Check: a Puget Sound commute radar. The user enters a trip (e.g. "Bainbridge -> downtown Seattle 7:55am ferry"); the app checks ferry/bridge/road/rail/bus/weather advisories and returns a clear/watch/disrupted verdict, advice, and cited disruptions. FastAPI backend, static "dusk glass" frontend, deployed on Vercel. See README.md for user-facing docs.
+Rainier: a Puget Sound commute radar. The user enters a trip (e.g. "Bainbridge -> downtown Seattle 7:55am ferry"); the app checks ferry/bridge/road/rail/bus/weather advisories and returns a clear/watch/disrupted verdict, advice, and cited disruptions. FastAPI backend, static "dusk glass" frontend, deployed on Vercel. See README.md for user-facing docs.
 
 ## Architecture
 - `api/index.py` — FastAPI app. `GET /api/health`, `POST /api/radar` (`trip`, optional `prev` snapshot), `POST /api/brief-ui` (SSE stream). Mounts `public/` last so API routes win locally.
