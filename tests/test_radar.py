@@ -357,9 +357,9 @@ def test_missing_claude_key_has_a_useful_error(sdk):
 
 def test_brief_ui_streams_demo_components_from_the_radar_result(monkeypatch):
     monkeypatch.setenv("RADAR_FAKE_LLM", "1")
-    headline = 'Take the "next ferry".\nCheck the schedule.'
     result = {
-        "brief": {**CLAUDE_BRIEF, "headline": headline, "disruptions": [{**ITEM, "changed": True}]},
+        "trip": TRIP,
+        "brief": {**CLAUDE_BRIEF, "disruptions": [{**ITEM, "changed": True}], "plan_b": PLAN_B},
         "sources": [{"id": "wsf", "url": WSF_URL, "ok": True}],
         "demo_mode": True,
     }
@@ -370,22 +370,38 @@ def test_brief_ui_streams_demo_components_from_the_radar_result(monkeypatch):
             events = [json.loads(line.removeprefix("data: ")) for line in response.iter_lines() if line]
 
     assert events[-1] == {"done": True}
-    root, heading, status, steps, alert, link = [event["text"] for event in events[:-1]]
-    assert root.startswith("root = Card(")
-    assert heading == f"heading = Header({json.dumps(headline)})\n"
-    assert 'Badge("Disrupted")' in status
-    assert "List(" in steps and CLAUDE_BRIEF["advice"][0] in steps
-    assert "Callout(" in alert and ITEM["summary"] in alert
-    assert "Link(" in link and WSF_URL in link
+    assert [event["text"] for event in events[:-1]] == [
+        "root = Card([hero, route, alternate, timeline, impact, advice, sources])\n",
+        "hero = StatusHero()\n",
+        'route = RouteLine(["Bainbridge", "downtown Seattle"], ["ferry"])\n',
+        "alternate = PlanSteps()\n",
+        "timeline = IncidentTimeline([0])\n",
+        "impact = ImpactChart([0])\n",
+        "advice = AdviceSteps()\n",
+        "sources = SourceGrid()\n",
+    ]
 
 
-def test_openui_demo_includes_plan_b_and_exact_source():
-    brief = core.Brief.model_validate({**CLAUDE_BRIEF, "plan_b": {**PLAN_B, "leave_by": "7:15 AM PT"}})
+def test_openui_demo_prioritizes_trip_incidents_on_watch():
+    minor = {**ITEM, "severity": "minor"}
+    elsewhere = {**ITEM, "affects_user": False}
+    brief = core.Brief.model_validate({
+        **CLAUDE_BRIEF, "status": "watch", "disruptions": [elsewhere, minor, ITEM], "plan_b": PLAN_B,
+    })
     document = "".join(fake_document(brief))
-    assert "Plan B · " + PLAN_B["route"] in document
-    assert "Leave by 7:15 AM PT" in document
-    assert all(step in document for step in PLAN_B["steps"])
-    assert PLAN_B["citations"][0] in document
+    assert document.startswith("root = Card([hero, route, timeline, impact, advice, alternate, sources])\n")
+    assert "IncidentTimeline([2, 1, 0])" in document
+    assert "ImpactChart([2, 1, 0])" in document
+
+
+def test_openui_demo_clear_uses_the_compact_layout():
+    brief = core.Brief.model_validate({**CLAUDE_BRIEF, "status": "clear", "disruptions": []})
+    assert list(fake_document(brief, TRIP)) == [
+        "root = Card([hero, route, sources])\n",
+        "hero = StatusHero()\n",
+        'route = RouteLine(["Bainbridge", "downtown Seattle"], ["ferry"])\n',
+        "sources = SourceGrid()\n",
+    ]
 
 
 def test_rate_limit_returns_429(monkeypatch):

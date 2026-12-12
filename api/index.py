@@ -63,6 +63,7 @@ class RadarRequest(BaseModel):
 
 class BriefUIRequest(BaseModel):
     brief: Brief
+    trip: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
 
 
 @app.get("/api/health")
@@ -87,7 +88,7 @@ async def brief_ui(request: BriefUIRequest) -> StreamingResponse:
             detail="Claude requires an Anthropic API key. Set ANTHROPIC_API_KEY or enable demo mode.",
         )
     return StreamingResponse(
-        stream_brief_ui(request.brief, key),
+        stream_brief_ui(request.brief, key, request.trip),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache, no-transform"},
     )

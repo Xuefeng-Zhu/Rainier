@@ -131,6 +131,7 @@ async function generateBrief() {
   try {
     const { renderBriefUI } = await import("/brief-ui.js");
     const urls = [
+      ...result.sources.map(({ url }) => url).filter(Boolean),
       ...result.brief.disruptions.map(({ source_url }) => source_url),
       ...(result.brief.plan_b?.citations ?? []),
     ];
@@ -348,7 +349,7 @@ function renderBrief(result, trip) {
   renderUpdates(result, trip, entries);
   renderTrace(result.trace || [], demoMode);
   renderSources(result.sources, result.changed);
-  latestResult = result;
+  latestResult = { ...result, trip };
   $("results").hidden = false;
   $("announcement").textContent = "";
 }
