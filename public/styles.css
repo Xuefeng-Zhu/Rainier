@@ -950,3 +950,49 @@ main.wrap { position: relative; }
   .weather-strip { background: #21394d; -webkit-backdrop-filter: none; backdrop-filter: none; }
   .generative-view, .generated-controls { background: #1a293b; backdrop-filter: none; }
 }
+
+/* Motion pass: transform/opacity (plus stroke-dashoffset for line draws); all gated on no-preference */
+.sound-map-ferry { display: none; }
+.sound-map-ferry path { fill: #a9ffe3; stroke: #192233; stroke-width: 1; stroke-linejoin: round; }
+@media (prefers-reduced-motion: no-preference) {
+  /* Brief cards: verdict first, then panels, then controls/reply */
+  .generative-view[data-composing] .generated-controls { animation: generated-enter .22s var(--ease-out) backwards; }
+  .generative-view[data-composing] .generated-reply { animation: generated-enter .22s var(--ease-out) 20ms backwards; }
+  .generative-view[data-composing] .generated-panel-slot:nth-child(n+3) { animation-delay: 125ms; }
+
+  /* Tab switch: incoming pane slots rise in, staggered */
+  .generated-pane:not([hidden]) > .generated-panel-slot { animation: generated-enter .18s var(--ease-out) backwards; }
+  .generated-pane:not([hidden]) > .generated-panel-slot:nth-child(2) { animation-delay: 45ms; }
+  .generated-pane:not([hidden]) > .generated-panel-slot:nth-child(n+3) { animation-delay: 90ms; }
+  .generated-actions button { transition: transform .12s var(--ease-out), border-color .15s; }
+  .generated-actions button:active { transform: scale(.97); }
+
+  /* Status ring: segments sweep in around the dial, readout fades up */
+  .coverage-available, .coverage-missing { animation: ring-segment .4s var(--ease-out) backwards; }
+  .generated-gauge circle:nth-child(2) { animation-delay: 90ms; }
+  .generated-gauge circle:nth-child(3) { animation-delay: 180ms; }
+  .generated-gauge circle:nth-child(4) { animation-delay: 270ms; }
+  .generated-gauge-readout { animation: generated-enter .3s var(--ease-out) 200ms backwards; }
+
+  /* Sound map: route draws on, then a ferry glyph cruises along it */
+  .sound-map-primary { stroke-dasharray: 1; animation: map-draw .9s var(--ease-out) 150ms backwards; }
+  .sound-map-ferry {
+    display: block;
+    offset-rotate: auto;
+    animation: ferry-cruise 7s cubic-bezier(.45, 0, .55, 1) 1.1s infinite backwards;
+  }
+  .sound-map[data-plan="true"] .sound-map-ferry { display: none; }
+  .sound-map-marker button span { animation: marker-drop .35s var(--ease-out) 800ms backwards; }
+  .sound-map-marker button::before { animation: marker-ping 2.6s ease-out 1.2s 3; }
+  .sound-map-places circle[data-route="true"] { animation: generated-enter .3s var(--ease-out) backwards; transform-box: fill-box; transform-origin: center; }
+}
+/* opacity only: the segments carry a rotate() transform attribute that a CSS transform would override */
+@keyframes ring-segment { from { opacity: 0; } }
+@keyframes ferry-cruise {
+  0% { offset-distance: 0%; opacity: 0; }
+  8% { opacity: 1; }
+  92% { opacity: 1; }
+  100% { offset-distance: 100%; opacity: 0; }
+}
+@keyframes marker-drop { from { opacity: 0; transform: scale(.4); } }
+@keyframes marker-ping { 0% { opacity: .52; transform: scale(1); } 70%, 100% { opacity: 0; transform: scale(2); } }

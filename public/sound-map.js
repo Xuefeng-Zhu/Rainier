@@ -205,6 +205,9 @@ export function SoundMapView({ trip, stops, incidents, hazards = [], plan, route
           h("text", { x: 395, y: 323 }, "LAKE"),
           h("text", { x: 395, y: 337 }, "WASHINGTON")),
         primary && h("path", { className: "sound-map-primary", d: primary, pathLength: 1 }),
+        primary && h("g", { className: "sound-map-ferry", "aria-hidden": true,
+          style: { offsetPath: `path("${primary}")` } },
+          h("path", { d: "M-6 3.2-6-3.2H3L7 0 3 3.2Z" })),
         showingPlan && alternate && h("path", { className: "sound-map-alternate", d: alternate,
           mask: drawAlternate ? `url(#${id}-alternate)` : undefined }),
         h("g", { className: "sound-map-places" }, Object.entries(mapLabels).map(([stop, [x, y, anchor]]) =>

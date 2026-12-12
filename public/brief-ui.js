@@ -127,6 +127,25 @@ const BriefAction = defineAction({
   params: z.object({ kind: z.enum(Object.keys(actionLabels)), index: z.number().int().min(0).max(11) }),
 });
 
+// Counts the ring readout up from 0 on mount; skipped entirely under reduced motion.
+function CountUp({ to, total }) {
+  const [value, setValue] = useState(to);
+  useEffect(() => {
+    if (!to || matchMedia("(prefers-reduced-motion: reduce)").matches) { setValue(to); return undefined; }
+    let frame;
+    const start = performance.now();
+    const step = (now) => {
+      const t = Math.min(1, (now - start - 250) / 700);
+      setValue(Math.round(to * (1 - (1 - Math.max(0, t)) ** 3)));
+      if (t < 1) frame = requestAnimationFrame(step);
+    };
+    setValue(0);
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [to]);
+  return `${value}/${total}`;
+}
+
 function CoverageRing({ feeds, available, streaming, onClick }) {
   return h("button", { type: "button", className: "generated-gauge", onClick, "aria-disabled": streaming,
     "aria-label": `View sources. ${available} of ${feeds.length} official pages available` },
@@ -135,7 +154,7 @@ function CoverageRing({ feeds, available, streaming, onClick }) {
         className: ok ? "coverage-available" : "coverage-missing", strokeDasharray: "20 80",
         transform: `rotate(${-81 + 90 * i} 80 80)` }))),
     h("span", { className: "generated-gauge-readout", "aria-hidden": true },
-      h("strong", { className: "generated-coverage-number" }, `${available}/${feeds.length}`),
+      h("strong", { className: "generated-coverage-number" }, h(CountUp, { to: available, total: feeds.length })),
       h("span", { className: "mono" }, "Official pages")));
 }
 
