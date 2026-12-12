@@ -1,13 +1,16 @@
 """FastAPI entry point for Uvicorn and Vercel."""
 
+import os
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
-from api.radar import RadarError, demo_mode, radar
+from api.brief_ui import stream_brief_ui
+from api.radar import Brief, RadarError, demo_mode, radar
 
 app = FastAPI(title="Sound Check", description="Puget Sound commute radar")
 
@@ -15,6 +18,10 @@ app = FastAPI(title="Sound Check", description="Puget Sound commute radar")
 class RadarRequest(BaseModel):
     trip: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
     prev: dict[str, str] | None = Field(default=None, max_length=20)
+
+
+class BriefUIRequest(BaseModel):
+    brief: Brief
 
 
 @app.get("/api/health")
@@ -28,6 +35,21 @@ def check_trip(request: RadarRequest) -> dict:
         return radar(request.trip, request.prev)
     except RadarError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@app.post("/api/brief-ui")
+async def brief_ui(request: BriefUIRequest) -> StreamingResponse:
+    key = os.environ.get("ANTHROPIC_API_KEY", "")
+    if not demo_mode() and not key:
+        raise HTTPException(
+            status_code=503,
+            detail="Claude requires an Anthropic API key. Set ANTHROPIC_API_KEY or enable demo mode.",
+        )
+    return StreamingResponse(
+        stream_brief_ui(request.brief, key),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform"},
+    )
 
 
 # Vercel serves public/ through its static builder. Uvicorn serves the same

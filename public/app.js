@@ -7,6 +7,9 @@ const submitButton = $("submit");
 const presets = Array.from(form.querySelectorAll("[data-trip]"));
 const controls = [tripInput, submitButton, ...presets];
 const snapshotKey = "seattle-ferry-bridge-radar.snapshot";
+const generativeView = $("generative-view");
+const generativeStatus = $("generative-status");
+const generativeContent = $("generative-content");
 
 const verdicts = {
   ok: ["Good to go.", "Clear", "ok"],
@@ -37,6 +40,9 @@ let previousDisruptions = new Set();
 let previousTrip = "";
 let checking = false;
 let receivedBrief = false;
+let latestResult = null;
+let generativeRequest = null;
+let generativeReady = false;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -75,6 +81,40 @@ function sourceLink(url, label) {
   link.rel = "noopener noreferrer";
   return link;
 }
+
+function resetGenerativeView() {
+  generativeRequest?.abort();
+  generativeRequest = null;
+  generativeReady = false;
+  generativeStatus.hidden = true;
+}
+
+generativeView.addEventListener("toggle", async () => {
+  if (!generativeView.open && !generativeReady) resetGenerativeView();
+  if (!generativeView.open || !latestResult || generativeRequest) return;
+
+  const result = latestResult;
+  const request = new AbortController();
+  generativeRequest = request;
+  generativeStatus.hidden = false;
+  const fallback = () => {
+    if (generativeRequest !== request) return;
+    resetGenerativeView();
+    generativeView.open = false;
+  };
+
+  try {
+    const { renderBriefUI } = await import("/brief-ui.js");
+    const citations = new Map(result.brief.disruptions.map(({ source_url: url }) => [url, safeUrl(url)]));
+    await renderBriefUI(generativeContent, result, citations, request.signal, fallback);
+    if (generativeRequest === request) {
+      generativeReady = true;
+      generativeStatus.hidden = true;
+    }
+  } catch {
+    fallback();
+  }
+});
 
 function loadSnapshot() {
   try {
@@ -247,6 +287,7 @@ function renderBrief(result, trip) {
   $("check-credit").textContent = demoMode
     ? "Checked live with Tavily Search + Extract · Demo mode"
     : "Checked live by Claude with Tavily Search + Extract";
+  latestResult = result;
   $("results").hidden = false;
   $("announcement").textContent = headline + " " + brief.headline;
 }
@@ -255,6 +296,9 @@ async function checkTrip(trip) {
   if (checking || !trip) return;
 
   checking = true;
+  latestResult = null;
+  resetGenerativeView();
+  generativeView.open = false;
   lastRequestedTrip = trip;
   controls.forEach((control) => { control.disabled = true; });
   $("error").hidden = true;

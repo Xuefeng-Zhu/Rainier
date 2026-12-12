@@ -257,3 +257,27 @@ def test_missing_claude_key_has_a_useful_error(sdk):
     assert response.status_code == 503
     assert "ANTHROPIC_API_KEY" in response.json()["detail"]
     core.TavilyClient.assert_not_called()
+
+
+def test_brief_ui_streams_demo_components_from_the_radar_result(monkeypatch):
+    monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+    headline = 'Take the "next ferry".\nCheck the schedule.'
+    result = {
+        "brief": {**CLAUDE_BRIEF, "headline": headline, "disruptions": [{**ITEM, "changed": True}]},
+        "sources": [{"id": "wsf", "url": WSF_URL, "ok": True}],
+        "demo_mode": True,
+    }
+    with TestClient(app) as client:
+        with client.stream("POST", "/api/brief-ui", json=result) as response:
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/event-stream")
+            events = [json.loads(line.removeprefix("data: ")) for line in response.iter_lines() if line]
+
+    assert events[-1] == {"done": True}
+    root, heading, status, steps, alert, link = [event["text"] for event in events[:-1]]
+    assert root.startswith("root = Card(")
+    assert heading == f"heading = Header({json.dumps(headline)})\n"
+    assert 'Badge("Disrupted")' in status
+    assert "List(" in steps and CLAUDE_BRIEF["advice"][0] in steps
+    assert "Callout(" in alert and ITEM["summary"] in alert
+    assert "Link(" in link and WSF_URL in link

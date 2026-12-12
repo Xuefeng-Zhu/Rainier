@@ -166,6 +166,32 @@ a:hover { color: var(--accent); }
 .advice:has(li + li) { padding-left: 1.1em; list-style: disc; }
 .advice li + li { margin-top: 3px; }
 
+.generative-view { margin-top: 10px; }
+.generative-view > summary { padding-inline: 14px; }
+#generative-status { padding: 0 14px 10px; color: var(--muted); font-size: .78rem; }
+.generated-card {
+  display: grid;
+  justify-items: start;
+  gap: 9px;
+  margin-inline: 14px;
+  padding-block: 12px 14px;
+  border-top: 1px solid var(--rule);
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+}
+.generated-card:empty { display: none; }
+.generated-card h3 { font-size: 1rem; }
+.generated-card .advice { margin: 0; }
+.generated-card a { color: var(--accent); font-size: .78rem; }
+.generated-callout {
+  width: 100%;
+  padding: 7px 9px;
+  border-left: 2px solid var(--warn);
+  border-radius: 4px;
+  background: var(--warn-bg);
+}
+.generated-callout p { margin-top: 2px; }
+
 .updates { margin-top: 20px; }
 .updates h2 { font-size: 1.32rem; letter-spacing: -.035em; }
 .monitor { margin-top: 3px; color: var(--muted); font-size: .75rem; }
