@@ -9,7 +9,7 @@ import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from datetime import datetime
+from datetime import datetime, timedelta
 from threading import Lock
 from time import monotonic
 from typing import Literal
@@ -17,13 +17,13 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import anthropic
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 from requests import RequestException
 from tavily import TavilyClient, errors as tavily_errors
 
 from api.weather import (
-    DEMO_WIND_TITLE, HAZARD_DOMAINS, Hazard, WeatherCheck, WeatherPoint,
-    check_weather, demo_weather, official_url, trip_points,
+    DEMO_DEPARTURE, DEMO_WIND_TITLE, HAZARD_DOMAINS, Hazard, WeatherCheck, WeatherPoint,
+    check_weather, demo_weather, departure_time, official_url, trip_points,
 )
 
 DEFAULT_MODEL = "claude-haiku-5-5"
@@ -77,6 +77,9 @@ class Disruption(BaseModel):
     alternative: str | None
     source_url: str
     source_id: str
+    starts_at: AwareDatetime | None = None
+    ends_at: AwareDatetime | None = None
+    on_route: bool | None = None
 
 
 class PlanB(BaseModel):
@@ -195,6 +198,11 @@ Check live sources for the user's trip and departure, then use submit_brief to g
   and URL for NWS hazards. Treat search results as leads and omit stale or unconfirmed claims.
 - Drop resolved, stale, and out-of-region items. Today is {today}. Use Pacific time.
 - Mark affects_user only when the incident plausibly overlaps the route and time.
+- Include confirmed on-route incidents overlapping the period from two hours before to four hours
+  after departure, even if they miss the requested time. Set on_route when the incident affects the
+  route regardless of time, and give starts_at and ends_at as offset ISO timestamps when the source
+  confirms those bounds. Leave unknown bounds null. For a single canceled sailing, give the
+  scheduled clock time in when and leave ends_at null.
 - Use one disruption per incident, even when agencies and news outlets give it different headlines.
   Combine details about the same closure and time window into one entry with the best citation.
   Prefer official sources and put trip impacts first.
@@ -592,7 +600,16 @@ def demo_disruption() -> dict:
     )
     return {
         "checked_at": "7:30 AM PT, Simulated check",
-        "brief": brief.model_dump(mode="json"),
+        "brief": {
+            **brief.model_dump(mode="json"),
+            "departure": DEMO_DEPARTURE.isoformat(),
+            "checked_time": DEMO_DEPARTURE.replace(minute=30).isoformat(),
+            "weather_hourly": [
+                row.model_dump(mode="json")
+                for offset in range(-2, 5)
+                for row in demo_weather(DEMO_TRIP, windy=False, at=DEMO_DEPARTURE + timedelta(hours=offset))[0]
+            ],
+        },
         "snapshot": {},
         "changed": [],
         "first_check": True,
@@ -643,7 +660,7 @@ def fake_plan_b(route_text: str) -> PlanB | None:
     )
 
 
-def fake_brief(trip: str, sources: list[dict], news: dict) -> Brief:
+def fake_brief(trip: str, sources: list[dict], news: dict, departure: datetime) -> Brief:
     disruptions = []
     route_text = trip.casefold()
     for source in sources:
@@ -695,7 +712,7 @@ def fake_brief(trip: str, sources: list[dict], news: dict) -> Brief:
         ))
     impacts = [item for item in disruptions if item.affects_user]
     wind_cancellation = next((item for item in impacts if item.title == DEMO_WIND_TITLE), None)
-    weather, hazards = demo_weather(trip, wind_cancellation is not None)
+    weather, hazards = demo_weather(trip, wind_cancellation is not None, at=departure)
     if wind_cancellation:
         wind_cancellation.severity = "major"
         plan = DEMO_ALTERNATIVES["sea/bi"]
@@ -770,7 +787,7 @@ def cited_disruptions(brief: Brief, citations: dict[str, list[str]], changed: li
         titles.add(title)
         source_id = disruption.source_id if disruption.source_id in ids else ids[0]
         disruptions.append({
-            **disruption.model_dump(),
+            **disruption.model_dump(mode="json", exclude_defaults=True),
             "source_id": source_id,
             "changed": source_id in changed,
         })
@@ -805,6 +822,7 @@ def radar(trip: str, prev: dict[str, str] | None = None) -> dict:
     tkey = os.environ.get("TAVILY_API_KEY") or "tvly-sandbox"
     akey = os.environ.get("ANTHROPIC_API_KEY", "")
     is_demo = demo_mode()
+    requested_at = datetime.now(PT)
     if not is_demo and not akey:
         raise RadarError(503, "Claude requires an Anthropic API key. Set ANTHROPIC_API_KEY or enable demo mode.")
 
@@ -815,7 +833,7 @@ def radar(trip: str, prev: dict[str, str] | None = None) -> dict:
         if is_demo:
             official = check.check_official_sources()
             news = check.search_local_news(f"Puget Sound travel closures and delays {trip[:330]}")
-            brief = fake_brief(trip, official["pages"], news)
+            brief = fake_brief(trip, official["pages"], news, departure_time(trip, requested_at))
         else:
             brief = apply_weather(ask_claude(trip, check, akey), check)
 
@@ -826,11 +844,15 @@ def radar(trip: str, prev: dict[str, str] | None = None) -> dict:
     snapshot, changed = monitor(feeds, prev or {})
     citations = feed_citations(feeds)
     checked = datetime.now(PT)
+    departure = check.weather.departure if check.weather else departure_time(trip, requested_at)
     checked_at = checked.strftime("%I:%M %p PT, %a %b").lstrip("0")
     return {
         "checked_at": f"{checked_at} {checked.day}",
         "brief": {
             **brief.model_dump(mode="json"),
+            "departure": departure.isoformat(),
+            "checked_time": requested_at.replace(second=0, microsecond=0).isoformat(),
+            "weather_hourly": check.weather.hourly if check.weather else [],
             "disruptions": cited_disruptions(brief, citations, changed),
             "plan_b": cited_plan_b(brief, citations, is_demo),
         },

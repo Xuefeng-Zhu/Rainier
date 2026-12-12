@@ -1,9 +1,10 @@
 """Departure forecasts and active alerts from the National Weather Service."""
 
 import re
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from threading import Lock
 from time import monotonic
 from typing import Annotated, Literal
@@ -45,6 +46,7 @@ class Hazard(BaseModel):
     until: AwareDatetime | None
     impact: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
     source_url: HttpUrl
+    starts_at: AwareDatetime | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 @dataclass(frozen=True)
@@ -223,29 +225,34 @@ def grid_gust(grid: dict, departure: datetime) -> int | None:
     return None
 
 
-def parse_forecast(point: Point, url: str, forecast: dict, grid: dict, departure: datetime) -> WeatherPoint | None:
+def forecast_window(point: Point, url: str, forecast: dict, grid: dict,
+                    earliest: datetime, latest: datetime, departure: datetime) -> Iterator[tuple[datetime, WeatherPoint]]:
     for row in rows(fields(forecast.get("properties")).get("periods")):
         start, end = timestamp(row.get("startTime")), timestamp(row.get("endTime"))
-        if not start or departure < start or (departure >= end if end else departure - start >= timedelta(hours=1)):
+        if not start:
+            continue
+        end = end or start + timedelta(hours=1)
+        if start > latest or end <= earliest or end <= start:
             continue
         temperature = row.get("temperature")
         temp = quantity(temperature)
         precip = quantity(row.get("probabilityOfPrecipitation"))
         gust = mph(row.get("windGust"))
         if temp is None:
-            return None
+            continue
         if fields(temperature).get("unitCode") == "wmoUnit:degC" or row.get("temperatureUnit") == "C":
             temp = temp * 9 / 5 + 32
         try:
-            return WeatherPoint(
+            reading = WeatherPoint(
                 label=point.label, time=start, temp_f=round(temp), wind_mph=mph(row.get("windSpeed")),
-                gust_mph=gust if gust is not None else grid_gust(grid, departure),
+                gust_mph=gust if gust is not None else grid_gust(
+                    grid, departure if start <= departure < end else max(start, earliest)),
                 precip_pct=round(precip) if precip is not None else None,
                 summary=row.get("shortForecast"), source_url=url,
             )
         except ValidationError:
-            return None
-    return None
+            continue
+        yield end, reading
 
 
 def point_alerts(data: dict, point: Point, list_url: str, departure: datetime, now: datetime) -> list[dict]:
@@ -267,7 +274,7 @@ def point_alerts(data: dict, point: Point, list_url: str, departure: datetime, n
         try:
             hazard = Hazard(
                 title=props.get("event"), severity=severity, area=str(props.get("areaDesc") or point.label)[:600],
-                until=until, impact=f"This alert covers the {point.label} area during your trip.",
+                starts_at=starts, until=until, impact=f"This alert covers the {point.label} area during your trip.",
                 source_url=url,
             )
         except ValidationError:
@@ -282,13 +289,17 @@ class WeatherCheck:
     alerts: list[dict]
     feeds: list[dict]
     departure: datetime
+    hourly: list[dict] = field(default_factory=list)
 
 
 def check_weather(trip: str, now: datetime) -> WeatherCheck:
     endpoints = route_endpoints(trip)
     points = list(dict.fromkeys(point for point in endpoints if point is not None))
     departure = departure_time(trip, now)
-    forecasts, alerts, feeds = [], {}, []
+    forecasts, alerts, feeds, hourly = [], {}, [], []
+    departure_utc = departure.astimezone(timezone.utc)
+    earliest = departure_utc - timedelta(hours=2)
+    latest = departure_utc + timedelta(hours=4)
 
     def feed(kind: str, label: str, url: str | None, ok: bool, items: list[dict]) -> None:
         source_id = f"nws-{kind}-{label}".lower().replace(" ", "-")
@@ -337,24 +348,28 @@ def check_weather(trip: str, now: datetime) -> WeatherCheck:
 
             url, forecast, grid_url, grid = job if job else (None, None, None, None)
             grid_data = grid.result() if grid else {}
-            weather = parse_forecast(point, url, forecast.result(), grid_data, departure) if job else None
+            periods = list(forecast_window(
+                point, url, forecast.result(), grid_data, earliest, latest, departure_utc,
+            )) if job else []
+            weather = next((row for end, row in periods if row.time <= departure_utc < end), None)
+            hourly.extend({**row.model_dump(mode="json"), "end_time": end.isoformat()} for end, row in periods)
             if weather:
                 forecasts.append(weather)
             feed("forecast", point.label, url, weather is not None, [{"url": url}] if weather else [])
             if weather and grid_url and not grid_data and weather.gust_mph is None:
                 feed("wind gusts", point.label, grid_url, False, [])
 
-    return WeatherCheck(forecasts, list(alerts.values()), feeds, departure)
+    return WeatherCheck(forecasts, list(alerts.values()), feeds, departure, hourly)
 
 
 DEMO_WIND_TITLE = "Sea/BI - 7:55 am sailing cancelled due to high winds"
+DEMO_DEPARTURE = datetime(2026, 12, 12, 7, 55, tzinfo=PT)
 
 
-def demo_weather(trip: str, windy: bool) -> tuple[list[WeatherPoint], list[Hazard]]:
-    fixed_time = datetime(2026, 12, 12, 7, 55, tzinfo=PT)
+def demo_weather(trip: str, windy: bool, at: datetime = DEMO_DEPARTURE) -> tuple[list[WeatherPoint], list[Hazard]]:
     forecasts = [
         WeatherPoint(
-            label=point.label, time=fixed_time.replace(minute=0), temp_f=46 + index,
+            label=point.label, time=at.replace(minute=0), temp_f=46 + index,
             wind_mph=(25 - 5 * index) if windy else 7 + index, gust_mph=(40 - 5 * index) if windy else None,
             precip_pct=(85 - 10 * index) if windy else 15, summary="Windy with rain" if windy else "Mostly cloudy",
             source_url=f"https://forecast.weather.gov/MapClick.php?lat={point.coords.split(',')[0]}&lon={point.coords.split(',')[1]}",
@@ -363,7 +378,7 @@ def demo_weather(trip: str, windy: bool) -> tuple[list[WeatherPoint], list[Hazar
     ]
     hazards = [Hazard(
         title="Wind Advisory", severity="moderate", area="Central Puget Sound",
-        until=fixed_time.replace(hour=12, minute=0),
+        until=at.replace(minute=0) + timedelta(hours=5),
         impact="Gusts up to 40 mph can disrupt the Bainbridge crossing and affect nearby ferry alternatives.",
         source_url="https://www.weather.gov/sew/",
     )] if windy else []
