@@ -1,0 +1,13 @@
+# Round 11: Weather + Hazards (Frank's request)
+Read README.md, CLAUDE.md, IDEAS.md and the current code first. Keep everything that works; 20+ tests must still pass.
+
+Add a weather and hazard layer to Rainier:
+1. Weather: use the free National Weather Service API (api.weather.gov, no key; send a User-Agent header like "SoundCheck (github.com/Xuefeng-Zhu/sound-check)") for the trip's origin and destination points (use known coordinates for the Puget Sound places the app already knows). Get the hourly forecast around the departure time: temp, wind speed/gust, precipitation chance, short forecast text. Timeout 6 s each, cache in-process ~10 min, never let a failure break the brief (mark source unavailable).
+2. Hazards: NWS active alerts for those points (api.weather.gov/alerts/active?point=lat,lon), e.g. wind advisory, winter storm, flood, dense fog, special marine warning. Plus one Tavily search sweep for commute hazards today (bridge wind closures, landslides on rail lines, snow/ice, fog delays on ferries) restricted to official domains (wsdot.wa.gov, wsdot.com, soundtransit.org, kingcounty.gov, weather.gov). Feed both into Claude's context as cited sources so the verdict and Plan B account for weather (e.g. strong gusts -> ferry/SR 520 risk).
+3. Brief schema: add `weather` (per point: label, time, temp_f, wind_mph, gust_mph, precip_pct, summary, source_url) and `hazards` (title, severity minor/moderate/severe, area, until, impact on this trip in one sentence, source_url). Validate; empty lists are fine.
+4. UI (classic view): a glass weather strip (icons drawn in inline SVG, animated subtly: drifting rain, swaying wind lines; respect prefers-reduced-motion) and hazard chips with severity colors.
+5. OpenUI generative view: add whitelisted components WeatherStrip and HazardCard to the component library and the Claude system prompt; show hazards as a pulsing overlay/area on the SoundMap where possible. Fake-mode stream must include them.
+6. Fake mode (RADAR_FAKE_LLM=1 / demo mode): deterministic fixture weather + one hazard (e.g. Wind Advisory over Puget Sound, gusts 40 mph) for the disrupted scenario, no network.
+7. Tests: add tests for NWS parsing (mocked HTTP), failure tolerance, schema, and fake stream containing WeatherStrip/HazardCard.
+Use your installed skills (frontend-design, svg-animation, glassmorphism, motion-design, animate) for the visuals. No new npm deps. Verify with headless Chromium at 390 and 1440 px, save screenshots /tmp/r11-390-disrupted.png and /tmp/r11-1440-disrupted.png.
+Commit locally with `git -c user.name="Frank Zhu" -c user.email=frankzhu94@gmail.com commit` (author and committer Frank). Do not push. Do not commit PROMPT*.md, IDEAS.md, BRAINSTORM.md.

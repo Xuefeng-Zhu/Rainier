@@ -1,0 +1,7 @@
+# Round 4 (stretch): OpenUI generative brief panel
+Goal: after Claude's tool loop submits the brief, Claude also WRITES the brief card UI in OpenUI Lang (https://www.openui.com, package @openuidev/react-lang / @openuidev/react-ui; look up current docs with web search) and the browser renders it as it streams.
+- Backend: new endpoint POST /api/brief-ui (streaming text/event-stream or chunked text). Input: the radar JSON (brief, disruptions, citations). Call Claude (anthropic SDK, messages.stream, RADAR_MODEL default claude-haiku-5-5) with a system prompt containing the OpenUI Lang component library spec for a small set of components (Card, header/text, list, tag/badge, link/button, callout). Stream tokens out.
+- Frontend: keep the current glass page. Add a "Generative view" panel (toggle or tab, glass styled) that renders the streaming OpenUI Lang with the OpenUI React renderer (load via esm.sh/CDN with React 19 UMD/ESM — no build step; if a bundle is truly required, add a tiny prebuilt bundle in public/vendor). Show it filling in live. If parsing/rendering fails, fall back to the existing glass card and show nothing broken.
+- Fake mode (RADAR_FAKE_LLM=1): stream a canned OpenUI Lang document built from the brief so demos work without a key.
+- Tests: pytest for the endpoint in fake mode (streams, contains component names). Keep existing tests green. No headless browser runs; verify with curl. Real-key curl test is possible (key injected on the wire).
+- Update README "How it works" with one OpenUI bullet. Commit locally. No push.

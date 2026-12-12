@@ -1,0 +1,7 @@
+Use your frontend-design skill. Do a design review + improvement pass on Rainier's UI (public/: index.html, styles.css, app.js, brief-ui.js). It's a Puget Sound commute radar for a hackathon demo in ~1 hour (judged on demo clarity). Keep the dusk glass direction, product scope, API contracts, and no build step.
+Before/after screenshots already exist: /tmp/r5-after-390-*.png and /tmp/r5-after-1440-*.png (empty, result, trace, generative). Look at them.
+Known issues to consider: on mobile the "What changed" list is long and text-heavy (5 full bulletins push the trip form far down); incidents that don't affect the trip should be visually secondary or collapsed; the trip form sits at the bottom after a result; the verdict hero could carry more info at a glance.
+Make focused, high-impact improvements. You may verify with python Playwright: start `RADAR_FAKE_LLM=1 RATE_LIMIT_DISABLED=1 uvicorn api.index:app --port 8032 &`, chromium executable_path=/home/sandbox/.cache/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux-arm64/chrome-headless-shell, viewports 390x844 and 1440x900, save /tmp/r6-*.png. One browser at a time, then kill the server. Note: OpenUI modules load from esm.sh and may need network.
+Keep `python -m pytest -q` green. Commit locally (author is configured as Frank Zhu) with message "Design pass: ...". Do NOT push. End with a summary under 12 lines.
+
+NOTE: a previous run of this task was interrupted midway; its partial uncommitted edits are in `git diff`. Review them, keep what is good, finish the pass.
