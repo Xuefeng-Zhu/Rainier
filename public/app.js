@@ -761,6 +761,7 @@ async function checkTrip(trip, sample = false) {
     for (const step of bufferedSteps) signals.record(step);
     const { result, error } = await request;
     if (error) throw error;
+    signals.complete();
     const transfers = signals.takeTransfers();
     await dockFerry();
     const targets = renderBrief(result, trip);

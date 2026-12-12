@@ -625,7 +625,11 @@ def test_budget_finishes_with_structured_tool_for_model_override(monkeypatch, sd
     assert first.kwargs["model"] == "claude-sonnet-5-5"
     assert first.kwargs["tool_choice"]["type"] == last.kwargs["tool_choice"]["type"] == "auto"
     assert [tool["name"] for tool in last.kwargs["tools"]] == ["submit_brief"]
-    assert last.kwargs["tools"][0]["strict"] is True
+    assert all(
+        tool.get("strict") is not True
+        for call in claude.messages.create.call_args_list
+        for tool in call.kwargs["tools"]
+    )
     properties = last.kwargs["tools"][0]["input_schema"]["properties"]
     assert "events" in properties and "weather" not in properties
 
@@ -759,6 +763,8 @@ def test_brief_ui_rejects_invalid_follow_ups(monkeypatch, action):
 
 def test_offline_demo_streams_weather_and_hazards(monkeypatch):
     monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+    now = core.DEMO_DEPARTURE.replace(hour=6)
+    monkeypatch.setattr(core, "datetime", MagicMock(now=lambda tz: now.astimezone(tz)))
     for owner, name in [(core, "TavilyClient"), (core.anthropic, "Anthropic"), (weather.requests, "get")]:
         monkeypatch.setattr(owner, name, MagicMock(side_effect=AssertionError("Unexpected network access")))
     with TestClient(app) as client:

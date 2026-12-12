@@ -1,5 +1,8 @@
 /* Puget Sound Overcast palette: slate-blue water, evergreen shoreline, warm ferry light. */
 :root {
+  --font-display: "Fraunces", Georgia, serif;
+  --font-ui: "Inter Tight", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
   --palette-surface: #14232d;
   --palette-ink: #f1f8fa;
   --palette-muted: #bed3da;

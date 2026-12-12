@@ -5,15 +5,18 @@ function drawCard({ route, status, time, advice, plan, weather, tone }) {
   canvas.width = 1080;
   canvas.height = 1350;
   const ctx = canvas.getContext("2d");
-  const palette = getComputedStyle(document.documentElement);
-  const color = (name) => palette.getPropertyValue(name).trim();
-  const surface = color("--surface");
-  const ink = color("--ink");
-  const muted = color("--muted");
-  const accent = color("--route-light");
-  const raised = color("--palette-raised");
-  const panel = color("--palette-panel");
-  const control = color("--palette-control");
+  const styles = getComputedStyle(document.documentElement);
+  const token = (name) => styles.getPropertyValue(name).trim();
+  const surface = token("--surface");
+  const ink = token("--ink");
+  const muted = token("--muted");
+  const accent = token("--route-light");
+  const raised = token("--palette-raised");
+  const panel = token("--palette-panel");
+  const control = token("--palette-control");
+  const displayFont = token("--font-display");
+  const uiFont = token("--font-ui");
+  const monoFont = token("--font-mono");
   ctx.textBaseline = "middle";
 
   function box(x, y, width, height, fill, radius = 0) {
@@ -24,14 +27,15 @@ function drawCard({ route, status, time, advice, plan, weather, tone }) {
     ctx.fill();
   }
 
-  function text(value, x, y, size, fill, family = "system-ui") {
+  function text(value, x, y, size, fill, family = uiFont, weight = 600) {
     ctx.fillStyle = fill;
-    ctx.font = `700 ${size}px ${family}`;
+    ctx.font = `${weight} ${size}px ${family}`;
     ctx.fillText(value, x, y);
   }
 
-  function wrapped(value, x, y, size, fill, limit, width = 864) {
-    ctx.font = `700 ${size}px system-ui`;
+  function wrapped(value, x, y, size, fill, limit, family = uiFont, weight = 600) {
+    const width = 864;
+    ctx.font = `${weight} ${size}px ${family}`;
     const lines = [""];
     let consumed = 0;
     const content = value.replace(/\s+/g, " ").trim();
@@ -54,15 +58,15 @@ function drawCard({ route, status, time, advice, plan, weather, tone }) {
       while (ctx.measureText(lines[last] + "…").width > width) lines[last] = lines[last].slice(0, -1);
       lines[last] += "…";
     }
-    lines.forEach((line, i) => text(line, x, y + i * size * 1.15, size, fill));
+    lines.forEach((line, i) => text(line, x, y + i * size * 1.15, size, fill, family, weight));
   }
 
   box(0, 0, 1080, 1350, surface);
   box(48, 48, 984, 1254, panel, 24);
   box(66, 66, 948, 1218, control, 16);
   box(88, 88, 904, 72, accent, 8);
-  text("RAINIER  /  DEPARTURE BOARD", 108, 124, 31, surface, "monospace");
-  wrapped(route, 108, 216, 45, ink, 3);
+  text("RAINIER  /  DEPARTURE BOARD", 108, 124, 31, surface, monoFont, 700);
+  wrapped(route, 108, 216, 45, ink, 3, displayFont, 700);
 
   const letters = Array.from(status.toUpperCase());
   letters.forEach((letter, i) => {
@@ -70,10 +74,10 @@ function drawCard({ route, status, time, advice, plan, weather, tone }) {
     box(x, 365, 60, 80, surface, 6);
     box(x + 2, 367, 56, 38, raised, 4);
     box(x + 2, 407, 56, 36, panel, 4);
-    text(letter, x + 15, 407, 49, color(`--${tone}`), "monospace");
+    text(letter, x + 15, 407, 49, token(`--${tone}`), monoFont, 700);
     box(x + 2, 405, 56, 2, surface);
   });
-  text(time ? `DEPARTURE · ${time.toUpperCase()}` : "TRIP BRIEF", 108, 489, 27, muted, "monospace");
+  text(time ? `DEPARTURE · ${time.toUpperCase()}` : "TRIP BRIEF", 108, 489, 27, muted, monoFont, 700);
 
   const sections = [
     ["LEAVE-BY ADVICE", advice],
@@ -83,7 +87,7 @@ function drawCard({ route, status, time, advice, plan, weather, tone }) {
   sections.forEach(([label, value], i) => {
     const y = 542 + i * 211;
     box(88, y, 904, 197, panel, 8);
-    text(label, 108, y + 34, 26, accent, "monospace");
+    text(label, 108, y + 34, 26, accent, displayFont, 700);
     wrapped(value, 108, y + 85, 32, ink, 3);
   });
   text("via Rainier", 108, 1235, 29, muted);

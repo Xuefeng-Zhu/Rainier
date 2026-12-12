@@ -10,6 +10,9 @@
   <meta property="og:description" content="Is the mountain out for your commute? Live updates for Puget Sound ferries, bridges, roads, and transit.">
   <title>Rainier · Puget Sound commute radar</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT@9..144,600..700,35&amp;family=Inter+Tight:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;700&amp;display=swap">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/palette.css">
   <link rel="stylesheet" href="/weather-scene.css">
@@ -76,7 +79,13 @@
         <p id="checked-at" hidden><span id="checked-date"></span><span id="checked-time"></span></p>
         <span id="demo-mode" class="badge tone-warn" hidden>Demo mode</span>
       </div>
-      <button id="sound-toggle" class="mono" type="button" aria-label="Sound and vibration" aria-pressed="true">Sound on</button>
+      <button id="sound-toggle" type="button" aria-label="Sound on" title="Sound on" aria-pressed="true">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 9h4l5-4v14l-5-4H3z"/>
+          <path class="sound-waves" d="M15.5 8.5a5 5 0 0 1 0 7m3-10a9 9 0 0 1 0 13"/>
+          <path class="sound-slash" d="m4 21 16-18"/>
+        </svg>
+      </button>
     </header>
 
     <main class="wrap">
@@ -142,15 +151,25 @@
           <path d="M435 106V80h17v26" fill="var(--palette-land)" stroke="var(--surface)" stroke-width="2"/>
           <path d="M432 80h23l-6-7h-11Zm7 7h9v7h-9z" fill="var(--route-light)"/>
         </svg>
-          <div class="signal-scope" aria-hidden="true">
+          <div class="signal-scope">
             <div id="signal-paths" aria-hidden="true"></div>
-            <span id="signal-node">Claude</span>
+            <div class="signal-icons">
+              <span id="signal-tavily" class="signal-icon" role="img" aria-label="Tavily" title="Tavily" hidden>
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
+              </span>
+              <span id="signal-node" class="signal-icon">
+                <svg class="icon signal-spark" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8m0-12.8L5.6 18.4"/>
+                </svg>
+                <svg class="icon signal-check" aria-hidden="true"><use href="#icon-check"></use></svg>
+                <span id="signal-node-label" class="sr-only">Claude is writing your brief</span>
+              </span>
+            </div>
           </div>
         </div>
         <p id="checking-time" aria-hidden="true">0 s elapsed</p>
         <section class="signal-trace" aria-label="Live tool activity">
           <p id="signal-status" role="status">Waiting for tool activity…</p>
-          <span id="signal-capabilities" class="tavily-badges" aria-label="Tavily capabilities"></span>
           <ol id="signal-log" aria-label="Tool steps"></ol>
         </section>
       </div>
@@ -188,7 +207,7 @@
       </form>
       <div id="results" hidden>
         <section class="journey frosted" aria-labelledby="journey-title">
-          <h2 id="journey-title" class="mono">What to do</h2>
+          <h2 id="journey-title">What to do</h2>
           <p id="headline" class="crossing-headline"></p>
           <ul id="advice" class="advice"></ul>
           <div class="journey-actions">

@@ -42,27 +42,41 @@ export function createSignalTrace(element, safeUrl) {
   const log = document.getElementById("signal-log");
   const paths = document.getElementById("signal-paths");
   const node = document.getElementById("signal-node");
+  const nodeLabel = document.getElementById("signal-node-label");
+  const tavily = document.getElementById("signal-tavily");
   const status = document.getElementById("signal-status");
-  const capabilities = document.getElementById("signal-capabilities");
   const ferry = document.getElementById("sailing-ferry");
   const sources = new Map();
+  const capabilities = new Set();
   let route = [];
+
+  function labelWriter(demo) {
+    nodeLabel.textContent = demo ? "Preparing your demo brief" : "Claude is writing your brief";
+  }
 
   function reset(trip, sample, demo) {
     route = mapPlaces(trip);
     sources.clear();
     paths.replaceChildren();
     log.replaceChildren();
-    capabilities.replaceChildren();
+    capabilities.clear();
+    tavily.hidden = true;
+    node.removeAttribute("data-complete");
     node.closest(".signal-scope").hidden = sample;
     status.closest(".signal-trace").hidden = sample;
-    node.textContent = demo ? "Demo" : "Claude";
+    labelWriter(demo);
     status.textContent = "Waiting for tool activity…";
   }
 
   function record(step) {
     const capability = { "tavily.search": "Search", "tavily.extract": "Extract" }[step.tool];
-    if (capability) addTavilyBadge(capabilities, capability, step.simulated);
+    if (capability) {
+      capabilities.add(capability);
+      const label = `Tavily ${[...capabilities].join(" and ")}${step.simulated ? " (demo)" : ""}`;
+      tavily.setAttribute("aria-label", label);
+      tavily.title = label;
+      tavily.hidden = false;
+    }
     const sample = step.simulated ? "Demo · " : "";
     const label = sample + step.tool;
     const candidates = step.sources.flatMap((source) => {
@@ -85,7 +99,7 @@ export function createSignalTrace(element, safeUrl) {
       sources.set(candidate.source_id, rows);
     }
 
-    node.textContent = step.simulated ? "Demo" : "Claude";
+    labelWriter(step.simulated);
     status.textContent = `${label} · ${step.context}`;
     const bounds = paths.getBoundingClientRect();
     const target = node.getBoundingClientRect();
@@ -109,6 +123,11 @@ export function createSignalTrace(element, safeUrl) {
     beam.addEventListener("animationend", () => beam.remove(), { once: true });
     log.append(card);
     log.scrollLeft = log.scrollWidth;
+  }
+
+  function complete() {
+    node.dataset.complete = "";
+    nodeLabel.textContent = "Your brief is ready";
   }
 
   function takeTransfers() {
@@ -148,5 +167,5 @@ export function createSignalTrace(element, safeUrl) {
     }
   }
 
-  return { reset, record, sources, takeTransfers, flyToSources };
+  return { reset, record, complete, sources, takeTransfers, flyToSources };
 }

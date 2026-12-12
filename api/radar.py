@@ -125,7 +125,7 @@ class BriefSubmission(BaseModel):
 
 
 class Brief(BriefSubmission):
-    # Forecasts come from NWS. Keep them out of Claude's strict tool schema.
+    # Forecasts come from NWS. Keep them out of Claude's tool schema.
     weather: list[WeatherPoint] = Field(default_factory=list, max_length=2)
 
 
@@ -297,7 +297,7 @@ ALTERNATIVES_TOOL = tool("find_alternatives", "Find local ferry, road, and trans
 }, ["trip", "problem"])
 SUBMIT_TOOL = {
     "name": "submit_brief", "description": "Submit the finished, cited trip brief.",
-    "strict": True, "input_schema": anthropic.transform_schema(BriefSubmission),
+    "input_schema": anthropic.transform_schema(BriefSubmission),
 }
 
 

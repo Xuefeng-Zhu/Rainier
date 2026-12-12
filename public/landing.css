@@ -56,11 +56,11 @@
   0%, 5% { offset-distance: 0%; }
   95%, 100% { offset-distance: 100%; }
 }
-.opening-place, .opening-inlet, .opening-road-label { fill: var(--muted); font: 500 6.1px Arial, sans-serif; }
+.opening-place, .opening-inlet, .opening-road-label { fill: var(--muted); font: 500 6.1px var(--font-ui); }
 .opening-place { paint-order: stroke; stroke: var(--surface); stroke-width: 1.3px; stroke-linejoin: round; }
-.opening-place[data-place="seattle"] { fill: var(--ink); font-size: 8px; font-weight: 700; }
-.opening-inlet { font-size: 7px; font-weight: 700; letter-spacing: .32em; fill: var(--accent); opacity: .74; }
-.opening-road-label { fill: var(--route-light); font-size: 5.6px; font-weight: 700; }
+.opening-place[data-place="seattle"] { fill: var(--ink); font-size: 8px; font-weight: 600; }
+.opening-inlet { font-size: 7px; font-weight: 600; letter-spacing: .32em; fill: var(--accent); opacity: .74; }
+.opening-road-label { fill: var(--route-light); font-size: 5.6px; font-weight: 600; }
 
 .screen[data-opening] .site-header,
 .screen[data-opening] main {
@@ -86,8 +86,7 @@
   margin-left: -.06em;
   font-size: clamp(4rem, 9.2vw, 9rem);
   line-height: .94;
-  font-weight: 750;
-  letter-spacing: -.085em;
+  font-weight: 700;
   animation: chart-title 850ms var(--ease-out) both;
 }
 .landing-title p {
@@ -121,16 +120,47 @@
 
 .sailing-visual { position: relative; width: min(100%, 560px); }
 .signal-scope { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-#signal-node {
+.signal-icons {
   position: absolute;
   inset: 9px 9px auto auto;
-  padding: 3px 9px;
-  border: 1px solid var(--palette-detail);
-  border-radius: 99px;
-  background: var(--palette-control);
-  box-shadow: 0 0 14px #94d7b855;
-  font-size: .72rem;
-  font-weight: 700;
+  display: flex;
+  gap: 6px;
+}
+.signal-icon {
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border: 1px solid var(--ok);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--route-light);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--ok) 50%, transparent);
+  pointer-events: auto;
+}
+.signal-icon .icon { width: 16px; height: 16px; }
+.signal-check, #signal-node[data-complete] .signal-spark { display: none; }
+#signal-node[data-complete] { color: var(--ok); }
+#signal-node[data-complete] .signal-check { display: block; }
+@media (prefers-reduced-motion: no-preference) {
+  .signal-spark { animation: signal-thinking 3s ease-in-out infinite; }
+  .signal-icons:has(#signal-node:not([data-complete])) #signal-tavily .icon {
+    animation: signal-sweep 1.8s ease-in-out infinite;
+  }
+  #signal-node[data-complete] .signal-check { animation: signal-ready 420ms var(--ease-out); }
+}
+@keyframes signal-thinking {
+  0% { transform: rotate(0) scale(.85); opacity: .75; }
+  50% { transform: rotate(90deg) scale(1.12); opacity: 1; }
+  100% { transform: rotate(180deg) scale(.85); opacity: .75; }
+}
+@keyframes signal-sweep {
+  0%, 100% { transform: translateX(-2px) rotate(-12deg); }
+  50% { transform: translateX(2px) rotate(12deg); }
+}
+@keyframes signal-ready {
+  0% { transform: scale(.68); opacity: .55; }
+  38% { transform: scale(1.18); filter: drop-shadow(0 0 4px var(--ok)); }
 }
 .signal-trace { width: min(100%, 560px); min-width: 0; }
 #signal-status { color: var(--muted); font-size: .8rem; }
@@ -183,7 +213,7 @@
   border-radius: 5px;
   background: var(--palette-land);
   color: var(--ink);
-  font-weight: 700;
+  font-weight: 600;
 }
 .signal-card span:last-child { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .signal-transfer { position: fixed; z-index: 2; margin: 0; pointer-events: none; animation: none; }

@@ -9,8 +9,10 @@ export function setupSoundEffects(toggle) {
   toggle.hidden = !Audio && typeof navigator.vibrate !== "function";
 
   function updateToggle() {
+    const label = enabled ? "Sound on" : "Sound off";
     toggle.setAttribute("aria-pressed", String(enabled));
-    toggle.textContent = enabled ? "Sound on" : "Sound off";
+    toggle.setAttribute("aria-label", label);
+    toggle.title = label;
   }
 
   function unlock() {
