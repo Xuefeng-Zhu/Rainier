@@ -222,8 +222,14 @@ body { background: linear-gradient(var(--surface), #11142a); }
 #trip-output, .how-it-works { width: min(100% - 48px, 760px); }
 #trip-output { scroll-margin-top: 24px; }
 #trip-output:has(> :is(#loading, #results, #error):not([hidden]), #weather-scene[data-preview]) { margin-top: 24px; }
-#results { display: flex; flex-direction: column; gap: 16px; margin-top: 0; }
-#results > * { min-width: 0; margin: 0; padding: clamp(16px, 3vw, 24px); }
+#results {
+  --result-card-padding: clamp(16px, 3vw, 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 0;
+}
+#results > * { min-width: 0; margin: 0; padding: var(--result-card-padding); }
 .result-card-header { display: grid; gap: 4px; }
 .result-card-header h2:where(:not(#verdict)) {
   color: var(--ink);
@@ -316,10 +322,12 @@ body { background: linear-gradient(var(--surface), #11142a); }
 }
 #deep-dive-button { margin-top: 8px; }
 #trip-output #deep-dive-status:empty { display: none; }
-#results > .brief-details { padding-top: 0; }
-#results > .brief-details:not([open]) { padding-bottom: 0; }
-.brief-details > summary { min-height: 48px; padding: 0; }
-.brief-details > :is(details, section) { margin: 16px 0 0; }
+#results > .brief-details { padding: 0; }
+.brief-details > summary { min-height: 48px; padding-inline: var(--result-card-padding); }
+.brief-details > :is(details, section) {
+  margin: 16px var(--result-card-padding) 0;
+}
+#results > .brief-details[open] { padding-bottom: var(--result-card-padding); }
 .brief-details > section { padding: 15px 17px; }
 .brief-details .monitor { margin: 0 13px 8px; white-space: normal; }
 .conditions {

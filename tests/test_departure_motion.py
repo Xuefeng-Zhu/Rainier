@@ -170,6 +170,10 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
         assert first["duration"] == (380 if motion == "reduce" else 270)
         page.wait_for_function("document.querySelector('#trip-output').getBoundingClientRect().top <= 25")
         assert page.evaluate("document.documentElement.scrollWidth") == 390
+        playwright.expect(page.locator("#sources")).to_be_hidden()
+        page.locator("#brief-details > summary").click()
+        playwright.expect(page.locator("#sources")).to_be_visible()
+        playwright.expect(page.locator("#source-list a")).to_be_visible()
 
         response["brief"].update(status="clear", disruptions=[], plan_b=None)
         response["brief"]["hazards"] = [{
@@ -276,6 +280,7 @@ def test_mobile_what_if_sound_and_share(webkit):
         path=PUBLIC / (route.request.url.removeprefix(ORIGIN).strip("/") or "index.html"),
     ))
     page.route(f"{ORIGIN}/api/health", lambda route: route.fulfill(json={"ok": True}))
+    page.route("https://esm.sh/@lottiefiles/dotlottie-web@*", lambda route: route.abort())
     forecast = {
         "label": "Bainbridge", "time": "2026-12-12T07:00:00-08:00",
         "gust_mph": 40, "temp_f": 46, "summary": "Windy", "source_url": "https://api.weather.gov/forecast",
