@@ -153,17 +153,6 @@
 .sound-map-tooltip { border-color: var(--rule); background: var(--palette-control); box-shadow: 0 6px 18px #0008; }
 
 .checking-panel { background: radial-gradient(ellipse at 50% 0%, var(--palette-highlight), transparent 60%), var(--glass-gradient); }
-.radar {
-  border-color: var(--rule);
-  background: radial-gradient(circle at 50% 26%, var(--palette-raised), var(--palette-control) 72%);
-  box-shadow: 0 0 26px var(--palette-highlight), inset 0 0 20px var(--surface);
-}
-.radar-sweep {
-  background: conic-gradient(from 40deg, transparent 0 278deg, var(--palette-highlight) 278deg,
-    var(--rule) 359deg, var(--accent) 360deg);
-}
-.radar-grid { color: var(--rule); }
-.radar-blip { fill: var(--palette-detail); }
 .error { border-color: color-mix(in srgb, var(--cancel) 42%, transparent); }
 
 @media (prefers-reduced-transparency: reduce) {

@@ -15,6 +15,8 @@ const generativeRetry = $("generative-retry");
 const verdict = $("verdict");
 const hero = verdict.closest(".hero");
 const loading = $("loading");
+const ferry = $("sailing-ferry");
+const departureBoard = $("departure-board");
 const generativeProgram = $("generative-program");
 const generativeAnnouncement = $("generative-announcement");
 
@@ -42,7 +44,16 @@ const traceTools = {
 };
 const resolved = /\b(?:back (?:on schedule|in service|to normal)|resumed|reopened|(?:alert|delay|closure|issue) (?:has been )?(?:cleared|resolved))\b/i;
 const cancelled = /\b(?:cancel(?:l)?(?:ed|ation)|will not (?:sail|run|operate))\b/i;
+const delayed = /\b(?:delays?|delayed|running (?:late|behind)|behind schedule)\b/i;
 const severity = { major: 2, minor: 1, info: 0 };
+const departureStatuses = {
+  "ON TIME": "ok",
+  "WATCH": "warn",
+  "DELAYED": "warn",
+  "DISRUPTED": "cancel",
+  "CANCELED": "cancel",
+  "PLAN B": "alt",
+};
 
 let snapshot = {};
 let lastRequestedTrip = "";
@@ -50,7 +61,6 @@ let lastRequestedSample = false;
 let previousDisruptions = new Set();
 let previousTrip = "";
 let checking = false;
-let loadingExit = null;
 let receivedBrief = false;
 let latestResult = null;
 let generativeRequest = null;
@@ -371,6 +381,83 @@ function renderPlanB(plan) {
   }));
 }
 
+function departureRows(brief, trip, entries) {
+  const defaultStatus = { clear: "ON TIME", ok: "ON TIME", watch: "WATCH", disrupted: "DISRUPTED" }[brief.status];
+  const route = brief.weather?.length === 2
+    ? brief.weather.map(({ label }) => label).join(" → ")
+    : trip.split(/,\s*(?=\d|at\b)|\s+at\s+(?=\d)/i, 1)[0].trim();
+  const rows = new Map();
+  const priority = ["ON TIME", "WATCH", "DISRUPTED", "DELAYED", "CANCELED"];
+  const add = (name, status) => {
+    const title = name.replace(/\s+/g, " ").trim();
+    const key = title.toUpperCase();
+    const previous = rows.get(key);
+    if (!previous || priority.indexOf(status) > priority.indexOf(previous.status)) {
+      rows.set(key, { title, status });
+    }
+  };
+  for (const { item, tag } of entries) {
+    if (!item.affects_user || tag === "RESOLVED") continue;
+    const status = tag === "CANCELLED" ? "CANCELED"
+      : delayed.test(item.title) ? "DELAYED" : defaultStatus;
+    add(item.where?.trim() || route, status);
+  }
+  if (!rows.size) add(route, defaultStatus);
+  const departures = [...rows.values()];
+  if (brief.plan_b?.route?.trim()) {
+    departures.push({ title: brief.plan_b.route.trim(), status: "PLAN B" });
+  }
+  return departures;
+}
+
+function renderDepartures(brief, trip, entries) {
+  const rows = departureRows(brief, trip, entries).map(({ title, status }, rowIndex) => {
+    const row = element("li");
+    const letters = element("span", "departure-letters");
+    letters.setAttribute("aria-hidden", "true");
+    const words = title.toUpperCase().normalize().split(/\s+/).map((word) => Array.from(word));
+    const animatedLetters = Math.min(words.flat().length, 40);
+    const stagger = Math.min(37, 720 / Math.max(1, animatedLetters - 1));
+    let characterIndex = 0;
+    for (const word of words) {
+      const wordTiles = element("span", "departure-word");
+      for (const letter of word) {
+        const tile = element("span", "departure-tile");
+        tile.dataset.letter = letter;
+        if (characterIndex < animatedLetters) {
+          tile.dataset.flipping = "";
+          const delay = Math.min(rowIndex * 65, 195) + characterIndex * stagger;
+          tile.style.setProperty("--flap-delay", `${delay}ms`);
+          tile.append(element("span"));
+        }
+        characterIndex += 1;
+        wordTiles.append(tile);
+      }
+      letters.append(wordTiles);
+    }
+    row.append(element("span", "sr-only", title), letters,
+      element("span", "departure-status mono tone-" + departureStatuses[status], status));
+    return row;
+  });
+  $("departure-rows").replaceChildren(...rows);
+  departureBoard.hidden = false;
+}
+
+async function dockFerry() {
+  const from = getComputedStyle(ferry).transform;
+  const styles = getComputedStyle(loading);
+  const duration = parseFloat(styles.getPropertyValue("--docking-duration"));
+  const easing = styles.getPropertyValue("--ease-out").trim();
+  loading.classList.add("checking-docking");
+  const docking = ferry.animate([{ transform: from }, { transform: "translateX(298px)" }],
+    { duration, easing, fill: "forwards" });
+  await docking.finished;
+  loading.classList.add("checking-complete");
+  await Promise.allSettled(loading.getAnimations().map((animation) => animation.finished));
+  loading.hidden = true;
+  docking.cancel();
+}
+
 function renderBrief(result, trip) {
   const { brief, checked_at: checkedAt, demo_mode: demoMode } = result;
   const [label, tone] = verdicts[brief.status === "ok" ? "clear" : brief.status];
@@ -393,6 +480,7 @@ function renderBrief(result, trip) {
   verdict.className = "tone-" + tone;
   $("trip-copy").textContent = trip;
 
+  renderDepartures(brief, trip, entries);
   $("headline").textContent = brief.headline;
   $("advice").replaceChildren(...brief.advice.map((step) => element("li", "", step)));
   renderWeather($("weather-layer"), brief, sourceLink);
@@ -417,6 +505,7 @@ async function checkTrip(trip, sample = false) {
   controls.forEach((control) => { control.disabled = true; });
   $("error").hidden = true;
   $("results").hidden = true;
+  departureBoard.hidden = true;
   $("hero-stats").hidden = true;
   $("checked-at").hidden = true;
   hero.dataset.state = "checking";
@@ -424,12 +513,10 @@ async function checkTrip(trip, sample = false) {
   verdict.textContent = "Checking your trip…";
   $("trip-copy").textContent = trip;
   const started = performance.now();
-  loadingExit = null;
-  loading.classList.remove("checking-complete");
+  loading.classList.remove("checking-docking", "checking-complete");
   $("announcement").textContent = "Checking your trip.";
   $("checking-time").textContent = "0 s elapsed";
   loading.hidden = false;
-  loading.inert = false;
   const progressTimer = setInterval(() => {
     $("checking-time").textContent = `${Math.floor((performance.now() - started) / 1000)} s elapsed`;
   }, 1000);
@@ -444,23 +531,12 @@ async function checkTrip(trip, sample = false) {
     });
     if (!response.ok) throw new Error("Try again in a moment.", { cause: response });
     const result = await response.json();
-    clearInterval(progressTimer);
-    loading.style.setProperty("--loader-top", `${loading.offsetTop}px`);
-    loading.classList.add("checking-complete");
-    loading.inert = true;
-    const outgoing = loading.getAnimations()[0];
-    loadingExit = outgoing;
-    if (outgoing) {
-      outgoing.finished.then(() => {
-        if (loadingExit === outgoing) loading.hidden = true;
-      }, () => {});
-    } else {
-      loading.hidden = true;
-    }
+    await dockFerry();
     renderBrief(result, trip);
     if (!sample) saveSnapshot(result.snapshot);
     receivedBrief = true;
-    verdict.focus();
+    verdict.focus({ preventScroll: true });
+    if (departureBoard.getBoundingClientRect().top < 0) departureBoard.scrollIntoView();
   } catch (error) {
     loading.hidden = true;
     const response = error.cause;

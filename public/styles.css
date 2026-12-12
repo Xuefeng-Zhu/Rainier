@@ -107,6 +107,119 @@ a:hover { color: var(--accent); }
   font-size: .91rem;
 }
 
+.departure-board {
+  margin-bottom: 16px;
+  padding: 5px;
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: 0 9px 24px #0005, inset 0 0 0 3px var(--palette-panel);
+  text-shadow: none;
+  --tile-height: clamp(25px, 7.6vw, 36px);
+  --board-mono: ui-monospace, Menlo, Consolas, monospace;
+  --flap-duration: 270ms;
+  --flap-angle: 88deg;
+  --flap-stagger: 1;
+}
+.departure-board h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 4px 4px 2px 2px;
+  background: var(--route-light);
+  color: var(--surface);
+  font-size: .95rem;
+}
+.departure-board ul { padding: 0 5px; }
+.departure-board li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 5px 10px;
+  padding-block: 8px;
+}
+.departure-board li + li { border-top: 1px solid var(--rule); }
+.departure-letters, .departure-word {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+.departure-letters { column-gap: 6px; }
+.departure-tile {
+  position: relative;
+  width: clamp(15px, 4.5vw, 25px);
+  height: var(--tile-height);
+  border-radius: 2px;
+  background: var(--palette-panel);
+  box-shadow: 0 1px var(--palette-raised);
+  color: var(--route-light);
+  font: 700 clamp(.9rem, 4.2vw, 1.35rem)/var(--tile-height) var(--board-mono);
+  perspective: 85px;
+}
+.departure-tile::before, .departure-tile::after, .departure-tile > span {
+  position: absolute;
+  inset-inline: 0;
+  display: grid;
+  justify-items: center;
+  height: 50%;
+  overflow: hidden;
+  backface-visibility: hidden;
+}
+.departure-tile::before {
+  inset-block-start: 0;
+  align-content: start;
+  border-radius: 2px 2px 0 0;
+  background: var(--palette-raised);
+  content: attr(data-letter);
+}
+.departure-tile::after {
+  inset-block-end: 0;
+  align-content: end;
+  border-radius: 0 0 2px 2px;
+  background: linear-gradient(var(--surface) 1px, var(--palette-panel) 1px);
+  transform-origin: center top;
+  content: attr(data-letter);
+}
+.departure-tile > span {
+  inset-block-start: 0;
+  z-index: 1;
+  border-radius: 2px 2px 0 0;
+  background: var(--palette-raised);
+  transform-origin: center bottom;
+}
+.departure-tile > span, .departure-tile[data-flipping]::after {
+  animation: var(--flap-name) var(--flap-duration) var(--ease-out) calc(var(--flap-delay) * var(--flap-stagger)) both;
+}
+.departure-tile > span { --flap-name: flap-upper; }
+.departure-tile[data-flipping]::after { --flap-name: flap-lower; }
+.departure-status {
+  margin-inline-start: auto;
+  border-radius: 3px;
+  padding: 4px 6px;
+  background: color-mix(in srgb, var(--marker) 18%, var(--surface));
+  color: var(--marker);
+  font-family: var(--board-mono);
+  white-space: nowrap;
+}
+.departure-status.tone-alt { --marker: var(--palette-detail); }
+@keyframes flap-upper {
+  0% { opacity: 1; transform: rotateX(0); }
+  48% { opacity: 1; transform: rotateX(calc(-1 * var(--flap-angle))); }
+  50%, 100% { opacity: 0; transform: rotateX(calc(-1 * var(--flap-angle))); }
+}
+@keyframes flap-lower {
+  0%, 48% { opacity: 0; transform: rotateX(var(--flap-angle)); }
+  50% { opacity: 1; transform: rotateX(var(--flap-angle)); }
+  100% { opacity: 1; transform: rotateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .departure-board { --flap-duration: 380ms; --flap-angle: 42deg; --flap-stagger: 1.15; }
+}
+
 .frosted {
   background: linear-gradient(150deg, #324657e6, #192634f2 80%);
   border: 1px solid #d9edff42;
@@ -738,46 +851,80 @@ main:has(#results:not([hidden])) .presets button { flex: none; white-space: nowr
 .feedback { padding: 17px; }
 .checking-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: center;
-  gap: 16px;
-  background:
-    radial-gradient(ellipse at 50% 0%, #96e9d01a, transparent 60%),
-    linear-gradient(150deg, #324657e6, #192634f2 80%);
+  gap: 8px;
+  --sail-start: 8px;
+  --sail-end: 276px;
+  --sail-duration: 20s;
+  --bob-height: -4px;
+  --bob-angle: 2.4deg;
+  --water-drift: 18px;
+  --weather-drift: 28px;
+  --scene-tempo: 1;
+  --docking-duration: 410ms;
 }
-.radar {
-  position: relative;
-  isolation: isolate;
-  width: clamp(128px, 36vw, 164px);
-  aspect-ratio: 1;
+.checking-panel:not([hidden]) { margin: 0 0 14px; }
+.sailing-scene {
+  display: block;
+  width: min(100%, 560px);
+  height: auto;
   overflow: hidden;
-  border: 1px solid #a7efcb70;
-  border-radius: 50%;
-  background: radial-gradient(circle at 50% 26%, #315661, #122935 72%);
-  box-shadow: 0 0 26px #a7efcb1c, inset 0 0 20px #101923b3;
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  background: var(--palette-water);
 }
-.radar-sweep {
-  position: absolute;
-  inset: 0;
-  background: conic-gradient(from 40deg, transparent 0 278deg, #a7efcb00 278deg, #a7efcb72 359deg, #c0ffdf 360deg);
+#sailing-ferry { animation: ferry-crossing var(--sail-duration) linear infinite; }
+.sailing-bob {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: ferry-bob calc(3s * var(--scene-tempo)) ease-in-out infinite alternate;
 }
-.radar-grid { position: absolute; inset: 0; width: 100%; height: 100%; color: #a7efcb52; }
-.radar-ping {
-  position: absolute;
-  inset: 25%;
-  border: 1px solid var(--accent);
-  border-radius: 50%;
-  opacity: 0;
+.sailing-wake { animation: ferry-wake calc(1.8s * var(--scene-tempo)) ease-in-out infinite alternate; }
+.sailing-swell { animation: sailing-drift calc(3.6s * var(--scene-tempo)) ease-in-out infinite alternate; }
+.sailing-chop { animation: sailing-drift calc(2.8s * var(--scene-tempo)) ease-in-out infinite alternate-reverse; }
+.sailing-ripples { animation: sailing-drift calc(2.6s * var(--scene-tempo)) ease-in-out infinite alternate-reverse; }
+.sailing-clouds { animation: sailing-clouds calc(9s * var(--scene-tempo)) ease-in-out infinite alternate; }
+.sailing-rain { animation: sailing-rain calc(2.2s * var(--scene-tempo)) linear infinite; }
+.checking-docking #sailing-ferry { animation: none; }
+.checking-docking .sailing-wake { animation: wake-out var(--docking-duration) var(--ease-out) both; }
+.checking-complete { animation: checking-out 150ms var(--ease-out) both; }
+@keyframes ferry-crossing {
+  from { transform: translateX(var(--sail-start)); }
+  to { transform: translateX(var(--sail-end)); }
 }
-.radar-blip { fill: #56747b; }
-main.wrap { position: relative; }
+@keyframes ferry-bob {
+  from { transform: rotate(calc(-1 * var(--bob-angle))); }
+  to { transform: translateY(var(--bob-height)) rotate(var(--bob-angle)); }
+}
+@keyframes ferry-wake { to { transform: translateX(-8px); opacity: .3; } }
+@keyframes wake-out { to { opacity: 0; } }
+@keyframes sailing-drift {
+  from { transform: translateX(calc(-1 * var(--water-drift))); }
+  to { transform: translateX(var(--water-drift)); }
+}
+@keyframes sailing-clouds { to { transform: translateX(var(--weather-drift)); } }
+@keyframes sailing-rain {
+  0% { opacity: 0; }
+  45% { opacity: .55; }
+  100% { transform: translate(-5px, 9px); opacity: 0; }
+}
+@keyframes checking-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .checking-panel {
+    --sail-start: 86px;
+    --sail-end: 244px;
+    --sail-duration: 24s;
+    --bob-height: -2px;
+    --bob-angle: 1deg;
+    --water-drift: 8px;
+    --weather-drift: 12px;
+    --scene-tempo: 1.5;
+    --docking-duration: 510ms;
+  }
+  .checking-complete { animation-duration: 200ms; }
+}
 #checking-time { color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
-.checking-complete {
-  position: absolute;
-  inset: var(--loader-top) 0 auto;
-  z-index: 1;
-  pointer-events: none;
-  margin-top: 0;
-}
 .error { border-color: #ffb4ad6b; }
 .error h2 { color: var(--cancel); font-size: 1.1rem; }
 .error p { margin-top: 5px; color: var(--muted); font-size: .9rem; }
@@ -822,34 +969,24 @@ main.wrap { position: relative; }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .radar-sweep { animation: radar-sweep 4s linear infinite; }
-  .radar-ping { animation: radar-ping 3.6s ease-out infinite; }
-  .radar-ping + .radar-ping { animation-delay: 1.8s; }
-  .radar-blip { transition: fill .25s, filter .25s; }
   .trip-form .primary:disabled {
-    background-image: linear-gradient(110deg, transparent 35%, #fff6 50%, transparent 65%);
-    background-size: 240% 100%;
+    position: relative;
+    overflow: hidden;
+  }
+  .trip-form .primary:disabled::after {
+    position: absolute;
+    inset: 0;
+    content: "";
+    background: linear-gradient(110deg, transparent 35%, #fff6 50%, transparent 65%);
     animation: checking-shimmer 2.8s ease-in-out infinite;
   }
-  .checking-complete { animation: checking-out .15s var(--ease-out) both; }
-  .checking-complete .radar-sweep, .checking-complete .radar-ping { animation-play-state: paused; }
   #results:not([hidden]) { animation: brief-in .2s var(--ease-out) both; }
 }
-@keyframes radar-sweep { to { transform: rotate(1turn); } }
-@keyframes radar-ping {
-  from { opacity: .65; transform: scale(.18); }
-  to { opacity: 0; transform: scale(2); }
-}
 @keyframes checking-shimmer {
-  from { background-position: 100% 0; }
-  65%, to { background-position: -70% 0; }
+  from { transform: translateX(-80%); }
+  65%, to { transform: translateX(80%); }
 }
-@keyframes checking-out { to { opacity: 0; transform: scale(.98); } }
 @keyframes brief-in { from { opacity: 0; transform: translateY(6px); } }
-
-@media (prefers-reduced-motion: reduce) {
-  .radar { display: none; }
-}
 
 /* Departure weather and trip hazards */
 #weather-layer { display: grid; gap: 10px; margin-top: 12px; }
