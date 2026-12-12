@@ -9,7 +9,7 @@ import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
-from datetime import datetime
+from datetime import datetime, timedelta
 from threading import Lock
 from time import monotonic
 from typing import Literal
@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import anthropic
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 from requests import RequestException
 from tavily import TavilyClient, errors as tavily_errors
 
@@ -38,6 +38,8 @@ TAVILY_FAILURES = (
 )
 PT = ZoneInfo("America/Los_Angeles")
 CACHE_SECONDS = 60
+EVENT_CACHE_SECONDS = 3600
+EVENT_TIMEOUT = 6
 
 # Official pages we watch (Tavily Extract + Monitor: hash diff per page).
 SOURCES = [
@@ -58,6 +60,17 @@ LOCAL_DOMAINS = (
     "soundtransit.org", "weather.gov", "wsdot.com", "wsdot.wa.gov",
 )
 ALTERNATIVE_DOMAINS = (*LOCAL_DOMAINS, "kitsaptransit.com")
+
+# Two basic searches cover the stadium district and the other major venues.
+EVENT_SEARCHES = (
+    ("Lumen Field and T-Mobile Park",
+     "Lumen Field Seahawks Sounders Reign event calendar; T-Mobile Park Mariners home schedule and concerts",
+     ("lumenfield.com", "seahawks.com", "soundersfc.com", "reignfc.com", "mlb.com")),
+    ("Climate Pledge Arena and Husky Stadium",
+     "Climate Pledge Arena events and Seattle Kraken or Storm home schedule; Husky Stadium Washington Huskies football home schedule",
+     ("climatepledgearena.com", "nhl.com", "storm.wnba.com", "gohuskies.com")),
+)
+DEMO_EVENT_URL = "https://www.lumenfield.com/events-tickets/event-calendar"
 
 
 class RadarError(Exception):
@@ -87,14 +100,29 @@ class PlanB(BaseModel):
     citations: list[str]
 
 
-class Brief(BaseModel):
+class Event(BaseModel):
+    name: str = Field(min_length=1, max_length=180)
+    venue: Literal["Lumen Field", "Climate Pledge Arena", "T-Mobile Park", "Husky Stadium"]
+    start: AwareDatetime
+    est_end: AwareDatetime
+    impact: Literal["high", "medium", "low"]
+    advice: str = Field(min_length=1, max_length=300)
+    source_url: str
+
+
+class BriefSubmission(BaseModel):
     headline: str
     status: Literal["clear", "watch", "disrupted"]
     advice: list[str] = Field(min_length=1, max_length=3, description="One to three practical steps.")
     disruptions: list[Disruption] = Field(max_length=12)
     plan_b: PlanB | None = None
-    weather: list[WeatherPoint] = Field(default_factory=list, max_length=2)
     hazards: list[Hazard] = Field(default_factory=list, max_length=12)
+    events: list[Event] = Field(default_factory=list, max_length=8)
+
+
+class Brief(BriefSubmission):
+    # Forecasts come from NWS. Keep them out of Claude's strict tool schema.
+    weather: list[WeatherPoint] = Field(default_factory=list, max_length=2)
 
 
 def demo_mode() -> bool:
@@ -115,7 +143,9 @@ _feed_lock = Lock()
 _feed_cache: dict[tuple, tuple[float, list[dict]]] = {}
 
 
-def cached_results(key: tuple, fetch: Callable[[], list[dict] | None]) -> list[dict] | None:
+def cached_results(
+    key: tuple, fetch: Callable[[], list[dict] | None], *, ttl: int = CACHE_SECONDS,
+) -> list[dict] | None:
     with _feed_lock:
         if key in _feed_cache:
             expires, rows = _feed_cache[key]
@@ -133,7 +163,7 @@ def cached_results(key: tuple, fetch: Callable[[], list[dict] | None]) -> list[d
         now = monotonic()
         for expired in [k for k, (expires, _) in _feed_cache.items() if expires <= now]:
             del _feed_cache[expired]
-        _feed_cache[key] = (now + CACHE_SECONDS, rows)
+        _feed_cache[key] = (now + ttl, rows)
         if len(_feed_cache) > 128:
             del _feed_cache[next(iter(_feed_cache))]
     return rows
@@ -193,6 +223,21 @@ Check live sources for the user's trip and departure, then use submit_brief to g
   severity, area, until (ISO UTC offset or null if unknown), one sentence of trip impact, and an
   exact source_url from the NWS alerts or official hazard search. Use the alert's original title
   and URL for NWS hazards. Treat search results as leads and omit stale or unconfirmed claims.
+- The first tool includes searches of official Seattle venue and team schedules for the Pacific
+  departure date. Use that event evidence for events and cite the exact returned source_url.
+  Confirm the local date, venue and start time in the result. Omit undated, away, canceled,
+  unconfirmed or small events and avoid duplicates. Give start and est_end as ISO datetimes
+  with Pacific UTC offsets. Use a published end when available or estimate it based on the
+  event type. Keep the estimated event end separate from the crowd-clearing buffer in advice.
+  Rate nearby events worth flagging as high, medium, or low impact based on overlap with
+  the rider's route, mode and timing, including
+  when they reach Seattle. Consider I-5, SR 99 and downtown streets, walk-on ferry queues at
+  Colman Dock and crowded Link trains, where relevant. Give specific advice about leaving before
+  crowds or waiting for them to clear. Quote a specific sailing or train only if confirmed for
+  that day and direction. Keep all event research within the supplied schedule results.
+- Flag high-impact events in the headline and advice and use at least watch. Look for a
+  supported Plan B that avoids event crowds if they materially affect the trip. Explain
+  the connection in its reason or steps and cite both the event and the travel option.
 - Drop resolved, stale, and out-of-region items. Today is {today}. Use Pacific time.
 - Mark affects_user only when the incident plausibly overlaps the route and time.
 - Use one disruption per incident, even when agencies and news outlets give it different headlines.
@@ -225,7 +270,7 @@ def tool(name: str, description: str, properties: dict, required: list[str]) -> 
 
 
 OFFICIAL_TOOL = tool(
-    "check_official_sources", "Read official travel pages, NWS trip weather, and official hazard reports.", {}, [],
+    "check_official_sources", "Read official travel pages, NWS weather, hazard reports, and Seattle event schedules.", {}, [],
 )
 SEARCH_TOOL = tool("search_local_news", "Find recent Puget Sound reporting and agency notices for a specific route.", {
     "query": {"type": "string", "minLength": 1, "maxLength": 400},
@@ -243,7 +288,7 @@ ALTERNATIVES_TOOL = tool("find_alternatives", "Find local ferry, road, and trans
 }, ["trip", "problem"])
 SUBMIT_TOOL = {
     "name": "submit_brief", "description": "Submit the finished, cited trip brief.",
-    "strict": True, "input_schema": anthropic.transform_schema(Brief),
+    "strict": True, "input_schema": anthropic.transform_schema(BriefSubmission),
 }
 
 
@@ -256,6 +301,7 @@ class TripCheck:
         self.trace: list[dict] = []
         self.weather: WeatherCheck | None = None
         self.hazard_search: dict = {}
+        self.event_searches: list[dict] = []
 
     def record(self, name: str, summary: str, count: int, started: float, *, finished: float | None = None) -> None:
         if finished is None:
@@ -295,6 +341,7 @@ class TripCheck:
 
     def check_trip_sources(self, trip: str) -> dict:
         now = datetime.now(PT)
+        date = departure_time(trip, now).date()
         started = monotonic()
         route = " to ".join(point.label for point in trip_points(trip)) or " ".join(trip.split())[:170]
         query = (f"Puget Sound commute hazards today {now:%Y-%m-%d} {route}: bridge wind closures, "
@@ -311,12 +358,29 @@ class TripCheck:
             result = fetch(*args)
             return result, monotonic()
 
-        with ThreadPoolExecutor(max_workers=2) as pool:
+        def search_events(venues: str, terms: str, domains: tuple[str, ...]) -> dict:
+            def fetch() -> list[dict]:
+                response = self.client.search(
+                    query=f"Seattle major home games and concerts on {date.isoformat()} ({date:%B %d, %Y}): {terms}",
+                    topic="general", search_depth="basic", max_results=8, include_domains=list(domains),
+                    timeout=EVENT_TIMEOUT,
+                )
+                return [
+                    {"url": row["url"], "title": row.get("title") or "", "snippet": (row.get("content") or "")[:1800]}
+                    for row in response.get("results", []) if official_url(row.get("url"), domains)
+                ]
+
+            rows = cached_results((self.key, "events", date, venues), fetch, ttl=EVENT_CACHE_SECONDS)
+            return {"venues": venues, "ok": rows is not None, "results": rows or []}
+
+        with ThreadPoolExecutor(max_workers=2 + len(EVENT_SEARCHES)) as pool:
             weather_job = pool.submit(timed, check_weather, trip, now)
             search_job = pool.submit(timed, cached_results, (self.key, "hazards", *params), search)
+            event_jobs = [pool.submit(timed, search_events, *scope) for scope in EVENT_SEARCHES]
             official = self.check_official_sources()
             self.weather, weather_finished = weather_job.result()
             results, search_finished = search_job.result()
+            event_results = [job.result() for job in event_jobs]
 
         self.feeds.update((feed["id"], feed) for feed in self.weather.feeds)
         self.record("check_weather", "NWS departure forecasts and active alerts",
@@ -330,6 +394,17 @@ class TripCheck:
         }
         self.record("search_hazards", query, len(urls), started, finished=search_finished)
         self.hazard_search = {"source_id": source_id, "ok": results is not None, "results": results or []}
+        for event_search, finished in event_results:
+            self.event_searches.append(event_search)
+            venues = event_search["venues"]
+            items = event_search["results"]
+            source_id = f"events-{date}-{_fingerprint(venues)}"
+            self.feeds[source_id] = {
+                "id": source_id, "name": f"Event schedules · {venues} · {date}", "url": None,
+                "ok": event_search["ok"], "items": items,
+                "hash": _fingerprint(json.dumps(items, sort_keys=True)) if event_search["ok"] else None,
+            }
+            self.record("search_events", f"{venues} · {date}", len(items), started, finished=finished)
         return {
             **official,
             "departure": self.weather.departure.isoformat(),
@@ -337,6 +412,7 @@ class TripCheck:
             "nws_alerts": self.weather.alerts,
             "weather_checks": [{k: feed[k] for k in ("id", "name", "url", "ok")} for feed in self.weather.feeds],
             "official_commute_hazards": self.hazard_search,
+            "seattle_events": {"date": date.isoformat(), "searches": self.event_searches},
         }
 
     def find_alternatives(self, trip: str, problem: str, *, deadline: float) -> dict:
@@ -379,7 +455,7 @@ class TripCheck:
         found = any(
             any(item["url"] == url for item in feed.get("items", []))
             or url in re.findall(r'https?://[^\s<>"\])]+', feed.get("content", ""))
-            for feed in self.feeds.values()
+            for feed in self.feeds.values() if not feed["id"].startswith("events-")
         )
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or not found:
             raise ValueError("Use a public URL returned by an earlier tool.")
@@ -572,6 +648,20 @@ DEMO_LINK_ALTERNATIVE = PlanB(
 DEMO_TRIP = "Bainbridge → downtown Seattle, 7:55 am ferry"
 
 
+def demo_event(trip: str) -> Event:
+    departure = departure_time(trip, datetime.now(PT))
+    start = departure.replace(hour=19, minute=0)
+    end = start + timedelta(hours=2, minutes=30)
+    overlaps = end - timedelta(minutes=45) <= departure <= end + timedelta(hours=1)
+    return Event(
+        name="Seattle Sounders home match (simulated)", venue="Lumen Field", start=start, est_end=end,
+        impact="high" if overlaps else "low",
+        advice=("If traveling near the estimated 9:30 PM finish, leave earlier or allow extra time for "
+                "downtown traffic, Link trains and Colman Dock walk-on queues."),
+        source_url=DEMO_EVENT_URL,
+    )
+
+
 def demo_disruption() -> dict:
     """A simulated check for the demo controls, independent of provider availability."""
     weather, hazards = demo_weather(DEMO_TRIP, windy=False)
@@ -589,6 +679,7 @@ def demo_disruption() -> dict:
         plan_b=DEMO_ALTERNATIVES["sea/bi"],
         weather=weather,
         hazards=hazards,
+        events=[demo_event(DEMO_TRIP)],
     )
     return {
         "checked_at": "7:30 AM PT, Simulated check",
@@ -804,6 +895,28 @@ def apply_weather(brief: Brief, check: TripCheck) -> Brief:
     return brief.model_copy(update=updates)
 
 
+def apply_events(brief: Brief, check: TripCheck) -> Brief:
+    if check.weather is None:
+        return brief
+    departure_day = check.weather.departure.astimezone(PT).date()
+    urls = {row["url"] for search in check.event_searches for row in search["results"]}
+    seen = set()
+    events = []
+    priority = {"high": 0, "medium": 1, "low": 2}
+    for event in sorted(brief.events, key=lambda row: (priority[row.impact], row.start)):
+        key = (event.venue, " ".join(re.findall(r"\w+", event.name.casefold())), event.start)
+        if (event.source_url not in urls or event.start.astimezone(PT).date() != departure_day
+                or not event.start < event.est_end <= event.start + timedelta(days=1) or key in seen):
+            continue
+        seen.add(key)
+        events.append(event)
+    updates = {"events": events}
+    if brief.status == "clear" and events and events[0].impact == "high":
+        event = events[0]
+        updates.update(status="watch", headline=f"Expect event crowds near {event.venue}", advice=[event.advice])
+    return brief.model_copy(update=updates)
+
+
 def radar(trip: str, prev: dict[str, str] | None = None) -> dict:
     tkey = os.environ.get("TAVILY_API_KEY") or "tvly-sandbox"
     akey = os.environ.get("ANTHROPIC_API_KEY", "")
@@ -819,8 +932,21 @@ def radar(trip: str, prev: dict[str, str] | None = None) -> dict:
             official = check.check_official_sources()
             news = check.search_local_news(f"Puget Sound travel closures and delays {trip[:330]}")
             brief = fake_brief(trip, official["pages"], news)
+            if any(point.label in {"Downtown Seattle", "Pioneer Square", "South Lake Union", "Westlake"}
+                   for point in trip_points(trip)):
+                event = demo_event(trip)
+                brief.events = [event]
+                if event.impact == "high":
+                    if brief.status == "clear":
+                        brief.status = "watch"
+                    brief.headline = f"{brief.headline.rstrip('.')} · Expect Lumen Field crowds"
+                    brief.advice = [event.advice, *brief.advice[:2]]
+                    if brief.plan_b and brief.plan_b.route == DEMO_ALTERNATIVES["sea/bi"].route:
+                        brief.plan_b = brief.plan_b.model_copy(update={
+                            "why": brief.plan_b.why + " This crossing avoids the downtown event crowds.",
+                        })
         else:
-            brief = apply_weather(ask_claude(trip, check, akey), check)
+            brief = apply_weather(apply_events(ask_claude(trip, check, akey), check), check)
 
     feeds = list(check.feeds.values())
     if not any(feed["ok"] for feed in feeds):

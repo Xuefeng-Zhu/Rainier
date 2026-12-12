@@ -1,4 +1,5 @@
 import { createElement as h, useId, useState } from "https://esm.sh/react@19.2.9?target=es2022";
+import { eventTone, venueIcon } from "./events.js";
 
 const places = {
   clinton: [272, 57, "Clinton"],
@@ -24,7 +25,13 @@ const places = {
   anglelake: [304, 361, "", "angle lake"],
   northgate: [327, 168, "", "northgate"],
   lynnwood: [340, 118, "", "lynnwood"],
+  lumen: [315, 249, "Lumen Field"],
+  tmobile: [326, 278, "T-Mobile Park"],
+  climatepledge: [294, 205, "Climate Pledge Arena"],
+  husky: [347, 178, "Husky Stadium"],
 };
+
+const venueStops = ["lumen", "tmobile", "climatepledge", "husky"];
 
 const crossings = [
   ["clinton", "mukilteo"], ["kingston", "edmonds"], ["bainbridge", "seattle"],
@@ -102,6 +109,17 @@ function markIncidents(incidents) {
   return [...markers.values()];
 }
 
+function markEvents(events) {
+  return venueStops.flatMap((stop) => {
+    const [x, y, venue] = places[stop];
+    const items = events.filter((event) => event.venue === venue);
+    if (!items.length) return [];
+    const impact = items.some((event) => event.impact === "high") ? "high"
+      : items.some((event) => event.impact === "medium") ? "medium" : "low";
+    return [{ x, y, items, venue, tone: eventTone[impact] }];
+  });
+}
+
 const hoverPointer = matchMedia("(hover: hover) and (pointer: fine)");
 
 function mapHazards(hazards) {
@@ -127,7 +145,7 @@ function mapHazards(hazards) {
   return [...areas.values()];
 }
 
-export function SoundMapView({ trip, stops, incidents, hazards = [], plan, route: routeField, citation, label }) {
+export function SoundMapView({ trip, stops, incidents, hazards = [], events = [], plan, route: routeField, citation, label }) {
   const id = useId();
   const [visitedPlan, setVisitedPlan] = useState(false);
   const [drawAlternate, setDrawAlternate] = useState(false);
@@ -143,9 +161,10 @@ export function SoundMapView({ trip, stops, incidents, hazards = [], plan, route
   const alternate = overlaps && route.length === 2
     ? parallelCrossing(detour)
     : routePath(detour);
-  const markers = markIncidents(incidents);
+  const incidentMarkers = markIncidents(incidents);
+  const eventMarkers = markEvents(events);
   const hazardAreas = mapHazards(hazards);
-  const count = markers.reduce((sum, marker) => sum + marker.items.length, 0);
+  const count = incidentMarkers.reduce((sum, marker) => sum + marker.items.length, 0);
   const tone = (items) => items.some(({ severity }) => severity === "major") ? "cancel"
     : items.some(({ severity }) => severity === "minor") ? "warn" : "info";
 
@@ -217,8 +236,9 @@ export function SoundMapView({ trip, stops, incidents, hazards = [], plan, route
             h("text", { x, y, textAnchor: anchor }, places[stop][2])))),
         h("g", { className: "sound-map-places" }, route.filter((stop) => !mapLabels[stop]).map((stop) =>
           h("circle", { key: stop, cx: places[stop][0], cy: places[stop][1], r: 4, "data-route": true })))),
-      markers.map(({ x, y, items }, index) => h("div", {
-        key: `${x},${y}`, className: "sound-map-marker tone-" + tone(items),
+      [...incidentMarkers, ...eventMarkers].map(({ x, y, items, venue, tone: eventColor }, index) => h("div", {
+        key: venue ?? `${x},${y}`,
+        className: `sound-map-marker tone-${eventColor ?? tone(items)}${venue ? " sound-map-event" : ""}`,
         style: { left: `${x / 4.8}%`, top: `${y / 3.98}%` },
         onMouseEnter: () => { if (hoverPointer.matches) setHovered(index); },
         onMouseLeave: () => setHovered(null),
@@ -231,18 +251,20 @@ export function SoundMapView({ trip, stops, incidents, hazards = [], plan, route
       },
         h("button", {
           type: "button", id: `${id}-marker-${index}`, "aria-expanded": active === index,
-          "aria-controls": `${id}-incident-${index}`,
-          "aria-label": items.length === 1 ? label(items[0].title, 130) : `${items.length} incidents at ${label(items[0].where, 130)}`,
+          "aria-controls": `${id}-marker-details-${index}`,
+          "aria-label": venue ? `Events at ${venue}` : items.length === 1 ? label(items[0].title, 130)
+            : `${items.length} incidents at ${label(items[0].where, 130)}`,
           onClick: () => {
             setHovered(null);
             setSelected((current) => current === index ? null : index);
           },
-        }, h("span", { "aria-hidden": true }, items.length > 1 ? items.length : "")),
-        h("div", { className: "sound-map-tooltip", id: `${id}-incident-${index}`, hidden: active !== index,
+        }, h("span", { "aria-hidden": true }, venue ? venueIcon(h, venue) : items.length > 1 ? items.length : "")),
+        h("div", { className: "sound-map-tooltip", id: `${id}-marker-details-${index}`, hidden: active !== index,
           style: { "--tooltip-shift": x < 200 ? "0%" : x > 280 ? "-100%" : "-50%" },
           "data-tooltip-above": y > 220 },
-          items.map((item) => h("div", { key: item.index },
-            h("strong", null, label(item.title, 130)),
+          venue && h("div", null, venue),
+          items.map((item) => h("div", { key: venue ? JSON.stringify([item.name, item.start]) : item.index },
+            h("strong", null, label(venue ? item.name : item.title, 130)),
             citation(item.source_url, "Source ↗"))))))),
     h("div", { className: "sound-map-footer" },
       h("p", { className: "sound-map-trip" }, label(showingPlan ? plan.route : primary ? stops.join(" → ") : trip || "Trip endpoints unavailable")),
@@ -254,6 +276,7 @@ export function SoundMapView({ trip, stops, incidents, hazards = [], plan, route
         showingPlan && (alternate ? h("span", { className: "legend-alternate" }, "Plan B")
           : h("span", null, "Plan B directions only")),
         hazardAreas.length > 0 && h("span", { className: "legend-hazard" }, "Approximate hazard area"),
+        eventMarkers.length > 0 && h("span", { className: "legend-event" }, "Event venue"),
         count > 0 && h("span", { className: "legend-incident" }, `${count} mapped ${count === 1 ? "incident" : "incidents"}`))));
 }
 

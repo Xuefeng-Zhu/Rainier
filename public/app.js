@@ -1,4 +1,4 @@
-import { renderWeather } from "./weather.js";
+import { renderConditions } from "./weather.js";
 import { createWeatherScene } from "./weather-scene.js";
 
 const $ = (id) => document.getElementById(id);
@@ -39,6 +39,7 @@ const traceTools = {
   check_official_sources: ["Checked official sources", "shield"],
   check_weather: ["Checked NWS forecasts and alerts", "weather"],
   search_hazards: ["Searched official commute hazards", "search"],
+  search_events: ["Checked Seattle event schedules", "search"],
   search_local_news: ["Searched local news", "search"],
   extract_page: ["Read a source page", "page"],
   find_alternatives: ["Looked for alternate routes", "search"],
@@ -167,6 +168,7 @@ async function generateBrief() {
       ...result.brief.disruptions.map(({ source_url }) => source_url),
       ...(result.brief.weather ?? []).map(({ source_url }) => source_url),
       ...(result.brief.hazards ?? []).map(({ source_url }) => source_url),
+      ...(result.brief.events ?? []).map(({ source_url }) => source_url),
       ...(result.brief.plan_b?.citations ?? []),
     ];
     const citations = new Map(urls.map((url) => [url, safeUrl(url)]));
@@ -306,10 +308,13 @@ function renderUpdates(result, trip, entries) {
   const stats = [];
   const mine = entries.filter(onRoute).length;
   const hazards = brief.hazards?.length ?? 0;
-  if (mine || !hazards)
+  const impactfulEvents = (brief.events ?? []).filter(({ impact }) => impact !== "low");
+  if (mine || (!hazards && !impactfulEvents.length))
     stats.push([mine ? `${mine} on your route` : "Route looks clean", mine ? (brief.status === "disrupted" ? "cancel" : "warn") : "ok"]);
   if (hazards) stats.push([`${hazards} trip ${hazards === 1 ? "hazard" : "hazards"}`,
     brief.hazards.some(({ severity }) => severity === "severe") ? "cancel" : "warn"]);
+  if (impactfulEvents.length) stats.push([`${impactfulEvents.length} ${impactfulEvents.length === 1 ? "event" : "events"} affecting travel`,
+    impactfulEvents.some(({ impact }) => impact === "high") ? "cancel" : "warn"]);
   if (others.length) stats.push([`${others.length} elsewhere`, ""]);
   const live = sources.filter((source) => source.ok).length;
   stats.push([`${live}/${sources.length} sources ${result.demo_mode ? "in demo" : "available"}`, live === sources.length ? "" : "warn"]);
@@ -485,7 +490,7 @@ function renderBrief(result, trip) {
   renderDepartures(brief, trip, entries);
   $("headline").textContent = brief.headline;
   $("advice").replaceChildren(...brief.advice.map((step) => element("li", "", step)));
-  renderWeather($("weather-layer"), brief, sourceLink);
+  renderConditions($("weather-layer"), brief, sourceLink);
   showTripWeather(brief);
   renderPlanB(brief.plan_b);
   renderUpdates(result, trip, entries);

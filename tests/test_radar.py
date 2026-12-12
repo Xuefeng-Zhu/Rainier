@@ -76,7 +76,7 @@ def reset_config(monkeypatch):
 @pytest.fixture
 def sdk(monkeypatch):
     state = {"bulletin": BULLETIN, "extract_fails": False, "search_fails": False, "news": [],
-             "alternatives": [], "hazards": []}
+             "alternatives": [], "hazards": [], "events": {}}
     tavily = MagicMock()
     claude = MagicMock()
     tavily_client = MagicMock()
@@ -96,6 +96,11 @@ def sdk(monkeypatch):
     def search(**kwargs):
         if state["search_fails"]:
             raise core.tavily_errors.ForbiddenError("Unavailable")
+        if kwargs.get("topic") == "general":
+            results = state["events"].get(kwargs["include_domains"][0], [])
+            if isinstance(results, Exception):
+                raise results
+            return {"results": results}
         if kwargs["include_domains"] == list(weather.HAZARD_DOMAINS):
             return {"results": state["hazards"]}
         return {"results": state["alternatives"] if kwargs["time_range"] == "month" else state["news"]}
@@ -268,13 +273,16 @@ def test_claude_drives_sdk_tools_and_checks_citations(monkeypatch, sdk):
     assert result["demo_mode"] is False
     assert result["brief"]["plan_b"] == PLAN_B
     assert [row["tool"] for row in result["trace"]] == [
-        "check_official_sources", "check_weather", "search_hazards", "search_local_news", "extract_page",
+        "check_official_sources", "check_weather", "search_hazards", "search_events", "search_events",
+        "search_local_news", "extract_page",
         "find_alternatives", "submit_brief",
     ]
     assert all(row["args_summary"] and row["ms"] >= 0 for row in result["trace"])
-    assert [row["result_count"] for row in result["trace"][3:5]] == [1, 1]
+    assert [row["result_count"] for row in result["trace"][5:7]] == [1, 1]
     assert tavily.extract.call_args.kwargs["urls"] == [NEWS_URL]
-    hazard_search, news_search, alternative_search = [call.kwargs for call in tavily.search.call_args_list]
+    hazard_search, news_search, alternative_search = [
+        call.kwargs for call in tavily.search.call_args_list if call.kwargs.get("topic") != "general"
+    ]
     assert hazard_search["time_range"] == "day"
     assert hazard_search["include_domains"] == list(weather.HAZARD_DOMAINS)
     assert news_search["query"] == "SR 520 closure"
@@ -348,7 +356,7 @@ def test_claude_receives_weather_and_only_official_hazards_are_published(monkeyp
     ]
 
     result = core.radar(TRIP)
-    assert tavily.search.call_count == 1
+    assert tavily.search.call_count == 3
     context = json.loads(claude.messages.create.call_args.kwargs["messages"][-1]["content"][0]["content"])
     assert context["weather"][0]["gust_mph"] == 40
     assert context["nws_alerts"][0]["description"] == "Gusts to 40 mph."
@@ -358,6 +366,67 @@ def test_claude_receives_weather_and_only_official_hazards_are_published(monkeyp
     assert advisory["impact"] == "Gusts could also delay the Kingston alternative."
     assert advisory["severity"] == "moderate" and advisory["area"] == "Central Puget Sound"
     assert closure == reported
+
+
+def test_event_search_uses_departure_date_and_caches_across_trips(monkeypatch, sdk):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
+    state, tavily, claude = sdk
+    source = "https://www.lumenfield.com/events/sounders-home-match"
+    official_event = {"url": source, "title": "Seattle Sounders vs. Portland Timbers",
+                      "content": "Home match at Lumen Field on July 10, 2027 at 7:30 PM PT."}
+    state["events"].update({
+        "lumenfield.com": [official_event, {**official_event, "url": "https://lumenfield.com.fake.test"}],
+        "climatepledgearena.com": core.tavily_errors.TimeoutError(6),
+    })
+    event = {"name": official_event["title"], "venue": "Lumen Field", "start": "2027-07-10T19:30:00-07:00",
+             "est_end": "2027-07-10T21:45:00-07:00", "impact": "high", "source_url": source,
+             "advice": "Take an earlier sailing to avoid the post-match walk-on queue at Colman Dock."}
+    state["alternatives"] = [ALTERNATIVE_RESULT]
+    plan = {**PLAN_B, "why": "Kingston–Edmonds bypasses crowds at Colman Dock after the match.",
+            "citations": [*PLAN_B["citations"], source]}
+    reported = {**CLAUDE_BRIEF, "status": "watch", "headline": "Expect post-match crowds at Colman Dock",
+                "advice": [event["advice"]], "plan_b": plan, "events": [
+                    event, {**event, "name": event["name"] + "!"},
+                    {**event, "source_url": WSF_URL},
+                    {**event, "start": "2027-07-09T19:30:00-07:00"},
+                    {**event, "est_end": "2027-07-10T17:00:00-07:00"},
+                ]}
+    claude.messages.create.side_effect = [
+        tool_call("check_official_sources", {}, "official"),
+        tool_call("extract_page", {"url": source}, "no-event-extract"),
+        tool_call("find_alternatives", {"trip": TRIP, "problem": "Post-match ferry crowds"}, "alternatives"),
+        tool_call("submit_brief", reported, "submit"),
+        tool_call("check_official_sources", {}, "same-date"),
+        tool_call("submit_brief", {**reported, "status": "clear"}, "submit"),
+        tool_call("check_official_sources", {}, "different-date"),
+        tool_call("submit_brief", reported, "submit"),
+    ]
+
+    def searches():
+        return [call.kwargs for call in tavily.search.call_args_list if call.kwargs.get("topic") == "general"]
+
+    result = core.radar("Seattle to Bainbridge ferry July 10, 2027 at 9:45 pm")
+    assert len(searches()) == 2 and tavily.extract.call_count == 1
+    assert all("2027-07-10" in call["query"] and call["search_depth"] == "basic" for call in searches())
+    assert {tuple(call["include_domains"]) for call in searches()} == {group[2] for group in core.EVENT_SEARCHES}
+    context = json.loads(claude.messages.create.call_args.kwargs["messages"][2]["content"][0]["content"])
+    stadiums, others = context["seattle_events"]["searches"]
+    assert context["seattle_events"]["date"] == "2027-07-10"
+    assert stadiums["ok"] and [row["url"] for row in stadiums["results"]] == [source]
+    assert not others["ok"]
+    assert result["brief"]["events"] == [event]
+    assert result["brief"]["status"] == "watch" and "crowds" in result["brief"]["headline"]
+    assert result["brief"]["plan_b"] == plan
+
+    state["events"]["climatepledgearena.com"] = []
+    same_day = core.radar("West Seattle to downtown Seattle 7/10/2027 22:00")
+    assert len(searches()) == 3
+    assert searches()[-1]["include_domains"][0] == "climatepledgearena.com"
+    assert same_day["brief"]["status"] == "watch" and same_day["brief"]["advice"] == [event["advice"]]
+    next_day = core.radar("Seattle to Bainbridge ferry 2027-07-11 at 9:45 pm")
+    assert len(searches()) == 5
+    assert all("2027-07-11" in call["query"] for call in searches()[-2:])
+    assert next_day["brief"]["events"] == []
 
 
 def test_budget_finishes_with_structured_tool_for_model_override(monkeypatch, sdk):
@@ -375,12 +444,14 @@ def test_budget_finishes_with_structured_tool_for_model_override(monkeypatch, sd
     result = core.radar(TRIP)
     assert result["brief"]["status"] == "disrupted"
     assert claude.messages.create.call_count == core.MAX_TOOL_TURNS
-    assert tavily.search.call_count == 2
+    assert tavily.search.call_count == 4
     first, *_, last = claude.messages.create.call_args_list
     assert first.kwargs["model"] == "claude-sonnet-5-5"
     assert first.kwargs["tool_choice"]["type"] == last.kwargs["tool_choice"]["type"] == "auto"
     assert [tool["name"] for tool in last.kwargs["tools"]] == ["submit_brief"]
     assert last.kwargs["tools"][0]["strict"] is True
+    properties = last.kwargs["tools"][0]["input_schema"]["properties"]
+    assert "events" in properties and "weather" not in properties
 
 
 def test_time_budget_forces_submission(monkeypatch, sdk):
@@ -525,14 +596,28 @@ def test_offline_demo_streams_weather_and_hazards(monkeypatch):
         assert events[-1] == {"done": True}
         document = "".join(event["text"] for event in events[:-1])
         assert "hazards = HazardCard()" in document and "weather = WeatherStrip()" in document
-        assert document.startswith("root = Card([map, status, hazards, weather,")
+        assert document.startswith("root = Card([map, status, events, hazards, weather,")
+        assert "events = EventCard()" in document
+        event, = brief["events"]
+        assert event["venue"] == "Lumen Field" and event["impact"] == "low"
+        assert "T19:00:00" in event["start"]
         action = FollowUp(kind="departure", offset=30, previous=document)
         evidence = json.loads(layout_input(core.Brief.model_validate(brief), TRIP, action))["evidence"]
         assert evidence["weather"] == brief["weather"]
         assert evidence["hazards"] == brief["hazards"]
+        assert evidence["events"] == brief["events"]
         clear = client.post("/api/radar", json={"trip": "West Seattle to downtown Seattle"}).json()
         assert clear["brief"]["status"] == "clear" and clear["brief"]["hazards"] == []
         assert client.post("/api/radar", json={"trip": TRIP}).json()["brief"] == brief
+
+        evening_trip = "Bainbridge to downtown Seattle November 14, 2026 at 9:30 pm"
+        evening = client.post("/api/radar", json={"trip": evening_trip}).json()["brief"]
+        assert evening["status"] == "disrupted"
+        assert "Lumen Field crowds" in evening["headline"]
+        assert evening["events"][0]["start"] == "2026-11-14T19:00:00-08:00"
+        assert evening["events"][0]["impact"] == "high"
+        assert evening["advice"][0] == evening["events"][0]["advice"]
+        assert "event crowds" in evening["plan_b"]["why"]
 
 
 def test_openui_demo_prioritizes_trip_incidents_on_watch():
