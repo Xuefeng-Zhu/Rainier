@@ -1,5 +1,6 @@
 """Mobile browser checks. Run with Playwright and its WebKit browser installed."""
 
+import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -61,15 +62,26 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
                 "leave_by": None, "steps": ["Take the Kingston ferry."], "citations": [],
             },
         },
-        "sources": [], "changed": [], "snapshot": {}, "first_check": True,
+        "sources": [{"id": "wsf", "name": "WSF service alerts", "url": "https://wsdot.wa.gov", "ok": True}],
+        "changed": [], "snapshot": {}, "first_check": True,
     }
 
     try:
         page.goto(ORIGIN)
         body = page.locator("body")
         playwright.expect(body).to_have_attribute("data-weather", "overcast")
+        playwright.expect(page.get_by_role("heading", name="Sound Check")).to_be_visible()
+        boats = page.locator(".opening-ferry")
+        playwright.expect(boats).to_have_count(5)
+        boat = boats.first
+        before = boat.evaluate("(boat) => boat.getBoundingClientRect().x")
+        page.wait_for_function("""(before) =>
+            Math.abs(document.querySelector('.opening-ferry').getBoundingClientRect().x - before) > 1
+        """, arg=before)
+        assert page.evaluate("document.documentElement.scrollWidth") == 390
         page.locator("#trip").fill("Bainbridge to Seattle, 7:55 am")
         page.locator("#submit").click()
+        playwright.expect(page.locator('[data-route="bainbridge-seattle"]')).to_have_attribute("data-active", "")
         playwright.expect(page.locator(".sailing-scene")).to_be_visible()
         playwright.expect(page.locator("#departure-board")).to_be_hidden()
         page.evaluate("""() => {
@@ -87,7 +99,14 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
         page.wait_for_function("ferryX() > startX + 4")
         page.wait_for_function("document.querySelector('#checking-time').textContent !== '0 s elapsed'")
         assert page.evaluate("document.documentElement.scrollWidth") == 390
-        pending.pop().fulfill(json=response)
+        progress = {
+            "tool": "tavily.extract", "context": "Bainbridge ferry bulletin",
+            "sources": [{"source_id": "wsf", "url": "https://wsdot.wa.gov", "title": "Ferry bulletin"}],
+        }
+        pending.pop().fulfill(
+            content_type="text/event-stream",
+            body=f"event: progress\ndata: {json.dumps(progress)}\n\nevent: result\ndata: {json.dumps(response)}\n\n",
+        )
 
         board = page.locator("#departure-board")
         playwright.expect(board).to_be_visible()
@@ -98,6 +117,9 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
             return opacity > 0 && opacity < 1 && !!document.querySelector('[data-scene="overcast"]');
         }""")
         playwright.expect(page.locator("#loading")).to_be_hidden()
+        playwright.expect(page.locator("#signal-log li")).to_contain_text("tavily.extract")
+        playwright.expect(page.locator("#source-list a")).to_have_attribute("href", "https://wsdot.wa.gov/")
+        playwright.expect(page.locator(".signal-transfer")).to_have_count(1)
         phases = page.evaluate("dockPhases")
         assert phases[0][0] is False
         assert phases[-1][0] is True and phases[-1][1] == pytest.approx(298)

@@ -293,7 +293,10 @@ SUBMIT_TOOL = {
 
 
 class TripCheck:
-    def __init__(self, client: TavilyClient | DemoTravelClient, key: str, prev: dict[str, str]):
+    def __init__(
+        self, client: TavilyClient | DemoTravelClient, key: str, prev: dict[str, str],
+        progress: Callable[[dict], None] | None = None, *, simulated: bool = False,
+    ):
         self.client = client
         self.key = key
         self.prev = prev
@@ -302,6 +305,34 @@ class TripCheck:
         self.weather: WeatherCheck | None = None
         self.hazard_search: dict = {}
         self.event_searches: list[dict] = []
+        self.progress = progress
+        self.simulated = simulated
+
+    def tavily_call(self, tool, context, fetch, *, source_id=None, pages=()):
+        # Called inside the cache's fetch callback, so cache hits never look like SDK calls.
+        if self.progress is None:
+            return fetch()
+        rows = None
+        started = monotonic()
+        try:
+            rows = fetch()
+            return rows
+        finally:
+            known = {page["url"].rstrip("/"): page for page in pages}
+            self.progress({
+                "tool": f"tavily.{tool}", "context": context, "simulated": self.simulated,
+                "ms": round((monotonic() - started) * 1000),
+                "sources": [
+                    {
+                        "url": row["url"],
+                        "title": row.get("title") or page.get("name") or row["url"],
+                        "source_id": page.get("id", source_id),
+                    }
+                    for row in rows or []
+                    if isinstance(row["url"], str)
+                    for page in [known.get(row["url"].rstrip("/"), {})]
+                ],
+            })
 
     def record(self, name: str, summary: str, count: int, started: float, *, finished: float | None = None) -> None:
         if finished is None:
@@ -312,7 +343,9 @@ class TripCheck:
     def check_official_sources(self) -> dict:
         started = monotonic()
         urls = [source["url"] for source in SOURCES]
-        rows = cached_results((self.key, "extract", *urls), lambda: extract_results(self.client, urls)) or []
+        rows = cached_results((self.key, "extract", *urls), lambda: self.tavily_call(
+            "extract", "Official travel advisories", lambda: extract_results(self.client, urls), pages=SOURCES,
+        )) or []
         by_url = {row["url"].rstrip("/"): row for row in rows}
         pages = []
         for source in SOURCES:
@@ -347,21 +380,25 @@ class TripCheck:
         query = (f"Puget Sound commute hazards today {now:%Y-%m-%d} {route}: bridge wind closures, "
                  "rail landslides, snow and ice, fog delays on ferries")
         params = (query.casefold(), "day", *HAZARD_DOMAINS)
+        source_id = "hazards-" + _fingerprint(json.dumps(params))
 
         def search() -> list[dict]:
-            return [
+            return self.tavily_call("search", query, lambda: [
                 row for row in search_results(self.client, query, "day", HAZARD_DOMAINS, 6)
                 if official_url(row["url"], HAZARD_DOMAINS)
-            ]
+            ], source_id=source_id)
 
         def timed(fetch, *args):
             result = fetch(*args)
             return result, monotonic()
 
         def search_events(venues: str, terms: str, domains: tuple[str, ...]) -> dict:
+            query = f"Seattle major home games and concerts on {date.isoformat()} ({date:%B %d, %Y}): {terms}"
+            source_id = f"events-{date}-{_fingerprint(venues)}"
+
             def fetch() -> list[dict]:
                 response = self.client.search(
-                    query=f"Seattle major home games and concerts on {date.isoformat()} ({date:%B %d, %Y}): {terms}",
+                    query=query,
                     topic="general", search_depth="basic", max_results=8, include_domains=list(domains),
                     timeout=EVENT_TIMEOUT,
                 )
@@ -370,8 +407,12 @@ class TripCheck:
                     for row in response.get("results", []) if official_url(row.get("url"), domains)
                 ]
 
-            rows = cached_results((self.key, "events", date, venues), fetch, ttl=EVENT_CACHE_SECONDS)
-            return {"venues": venues, "ok": rows is not None, "results": rows or []}
+            rows = cached_results(
+                (self.key, "events", date, venues),
+                lambda: self.tavily_call("search", query, fetch, source_id=source_id),
+                ttl=EVENT_CACHE_SECONDS,
+            )
+            return {"venues": venues, "source_id": source_id, "ok": rows is not None, "results": rows or []}
 
         with ThreadPoolExecutor(max_workers=2 + len(EVENT_SEARCHES)) as pool:
             weather_job = pool.submit(timed, check_weather, trip, now)
@@ -385,7 +426,6 @@ class TripCheck:
         self.feeds.update((feed["id"], feed) for feed in self.weather.feeds)
         self.record("check_weather", "NWS departure forecasts and active alerts",
                     len(self.weather.weather) + len(self.weather.alerts), started, finished=weather_finished)
-        source_id = "hazards-" + _fingerprint(json.dumps(params))
         urls = sorted({row["url"] for row in results or []})
         self.feeds[source_id] = {
             "id": source_id, "name": f"Official commute hazards · {route}", "url": None,
@@ -398,7 +438,7 @@ class TripCheck:
             self.event_searches.append(event_search)
             venues = event_search["venues"]
             items = event_search["results"]
-            source_id = f"events-{date}-{_fingerprint(venues)}"
+            source_id = event_search["source_id"]
             self.feeds[source_id] = {
                 "id": source_id, "name": f"Event schedules · {venues} · {date}", "url": None,
                 "ok": event_search["ok"], "items": items,
@@ -438,8 +478,10 @@ class TripCheck:
     ) -> dict:
         params = (query.casefold(), time_range, *domains)
         source_id = prefix + "-" + _fingerprint(json.dumps(params))
-        rows = cached_results((self.key, "search", *params),
-                              lambda: search_results(self.client, query, time_range, domains, timeout))
+        rows = cached_results((self.key, "search", *params), lambda: self.tavily_call(
+            "search", query, lambda: search_results(self.client, query, time_range, domains, timeout),
+            source_id=source_id,
+        ))
         urls = sorted({item["url"] for item in rows or []})
         fingerprint = _fingerprint(json.dumps(urls)) if rows is not None else None
         self.feeds[source_id] = {"id": source_id, "name": f"{label} · {query}", "url": None,
@@ -459,8 +501,18 @@ class TripCheck:
         )
         if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or not found:
             raise ValueError("Use a public URL returned by an earlier tool.")
-        rows = cached_results((self.key, "extract", url), lambda: extract_results(self.client, [url])) or []
         source_id = "page-" + _fingerprint(url)
+
+        def fetch():
+            title = next(
+                (item["title"] for feed in self.feeds.values() for item in feed.get("items", [])
+                 if item["url"] == url and item["title"]),
+                parsed.hostname,
+            )
+            return self.tavily_call("extract", title, lambda: extract_results(self.client, [url]),
+                                    pages=[{"url": url, "name": title, "id": source_id}])
+
+        rows = cached_results((self.key, "extract", url), fetch) or []
         row = rows[0] if rows else {}
         page = {"id": source_id, "name": parsed.hostname, "url": row.get("url", url),
                 "ok": bool(row), "content": row.get("content", ""), "hash": row.get("hash")}
@@ -527,6 +579,8 @@ def ask_claude(trip: str, check: TripCheck, key: str) -> Brief:
                     continue
 
                 call = calls[0]
+                if check.progress is not None:
+                    check.progress({"tool": "claude tool_use", "context": call.name, "sources": []})
                 started = monotonic()
                 if call.name == "submit_brief":
                     brief = Brief.model_validate(call.input)
@@ -917,7 +971,9 @@ def apply_events(brief: Brief, check: TripCheck) -> Brief:
     return brief.model_copy(update=updates)
 
 
-def radar(trip: str, prev: dict[str, str] | None = None) -> dict:
+def radar(
+    trip: str, prev: dict[str, str] | None = None, *, progress: Callable[[dict], None] | None = None,
+) -> dict:
     tkey = os.environ.get("TAVILY_API_KEY") or "tvly-sandbox"
     akey = os.environ.get("ANTHROPIC_API_KEY", "")
     is_demo = demo_mode()
@@ -927,7 +983,7 @@ def radar(trip: str, prev: dict[str, str] | None = None) -> dict:
     provider = nullcontext(DemoTravelClient(trip)) if is_demo else TavilyClient(api_key=tkey)
     cache_key = "demo:" + ",".join(sorted(point.label for point in trip_points(trip))) if is_demo else tkey
     with provider as client:
-        check = TripCheck(client, cache_key, prev or {})
+        check = TripCheck(client, cache_key, prev or {}, progress, simulated=is_demo)
         if is_demo:
             official = check.check_official_sources()
             news = check.search_local_news(f"Puget Sound travel closures and delays {trip[:330]}")
