@@ -22,9 +22,9 @@ and positional arguments. Output the root first, then SoundMap and StatusRing in
 then the remaining referenced components. Use unique references. Output only OpenUI Lang
 with no Markdown, HTML, actions, queries, or functions.
 
-Card(children: component[]) — the root dashboard, up to seven components
+Card(children: component[]) — the root dashboard, up to nine components
 SoundMap(stops: string[], modes: string[], indexes: number[]) — Puget Sound route schematic,
-  Plan B when mapped, and incident markers. Copy 2 to 5 short place names from the trip in
+  Plan B when mapped, incident markers, and approximate hazard areas. Copy 2 to 5 short place names from the trip in
   travel order (max 100 characters each). Use one mode per leg: "ferry", "bridge", "road",
   "rail", "bus", "walk", or "unspecified". Use "unspecified" when the mode is unclear. If
   endpoints are unclear, pass empty stops and modes. Never infer stops from alerts.
@@ -36,8 +36,12 @@ ImpactChart(indexes: number[]) — stacked severity bars grouped by travel mode
 AdviceSteps() — recommendations as numbered steps
 PlanSteps() — alternate route, reason, leave-by time, numbered steps, and cited sources
 SourceGrid() — feed availability and citations, with verification for successful checks
+WeatherStrip() — cited departure-hour forecasts at the trip endpoints
+HazardCard() — cited hazards with severity, area, end time, and trip impact
 
-For Clear, use just SoundMap, StatusRing, and SourceGrid.
+For every verdict, add WeatherStrip and HazardCard after the hero pair when the corresponding
+brief flags are true. Put HazardCard first if both are present.
+For Clear, the only other component is SourceGrid.
 For Watch, follow the hero pair with IncidentTimeline, AdviceSteps, and SourceGrid. Add
 ImpactChart after the timeline if there are incidents and PlanSteps after advice if available.
 For Disrupted, use every applicable component. Place PlanSteps ahead of IncidentTimeline
@@ -47,10 +51,12 @@ then prioritize major over minor over info. Use the same indexes across componen
 empty list where there are no incidents. The renderer supplies the claims, times, advice,
 severities, and citations from the original brief.
 
-Example for a disrupted two-leg trip with an alternate and two incidents:
-root = Card([map, status, alternate, timeline, impact, advice, sources])
+Example for a disrupted two-leg trip with weather, hazards, an alternate, and two incidents:
+root = Card([map, status, hazards, weather, alternate, timeline, impact, advice, sources])
 map = SoundMap(["Bainbridge", "Colman Dock", "Pioneer Square"], ["ferry", "walk"], [1, 0])
 status = StatusRing()
+hazards = HazardCard()
+weather = WeatherStrip()
 alternate = PlanSteps()
 timeline = IncidentTimeline([1, 0])
 impact = ImpactChart([1, 0])
@@ -97,6 +103,10 @@ def fake_document(brief: Brief, trip: str = "") -> Iterator[str]:
         "map": f"SoundMap({json.dumps(stops, ensure_ascii=False)}, {json.dumps(modes)}, {indexes})",
         "status": "StatusRing()",
     }
+    if brief.hazards:
+        children["hazards"] = "HazardCard()"
+    if brief.weather:
+        children["weather"] = "WeatherStrip()"
     if brief.status != "clear":
         if brief.plan_b and brief.status == "disrupted":
             children["alternate"] = "PlanSteps()"
@@ -123,6 +133,8 @@ def layout_input(brief: Brief, trip: str) -> str:
         "brief": {
             "status": brief.status,
             "plan_b": brief.plan_b is not None,
+            "weather": bool(brief.weather),
+            "hazards": bool(brief.hazards),
             "disruptions": [
                 {"title": item.title[:130], "mode": item.mode,
                  "severity": item.severity, "affects_user": item.affects_user}

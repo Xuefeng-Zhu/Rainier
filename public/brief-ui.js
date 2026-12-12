@@ -4,6 +4,7 @@ import { createLibrary, createParser, defineComponent, Renderer } from "https://
 import { z } from "https://esm.sh/zod@4.1.12/v4?target=es2022";
 
 import { SoundMapView, useReducedMotion } from "./sound-map.js";
+import { hazardCard, weatherStrip } from "./weather.js";
 
 const verdicts = {
   clear: ["Clear", "ok", .33], watch: ["Watch", "warn", .66], disrupted: ["Disrupted", "cancel", 1],
@@ -126,10 +127,10 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {} }, citatio
   const define = (name, schema, component) => defineComponent({
     name, props: z.object(schema), description: name, component,
   });
-  const citation = (url, text) => {
+  const citation = (url, text, label) => {
     const href = citations.get(url);
     return href
-      ? h("a", { href, target: "_blank", rel: "noopener noreferrer" }, text)
+      ? h("a", { href, target: "_blank", rel: "noopener noreferrer", "aria-label": label }, text)
       : null;
   };
   const incidentIndexes = z.array(z.number().int().min(0).max(11)).max(6);
@@ -146,7 +147,7 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {} }, citatio
     const valid = stops.length >= 2 && stops.length === modes.length + 1 &&
       stops.every((stop) => tripText.includes(stop.toLowerCase()));
     return h(SoundMapView, { trip, stops: valid ? stops : [], modes: valid ? modes : [],
-      incidents: incidents(props.indexes), plan, citation, label });
+      incidents: incidents(props.indexes), hazards: brief.hazards ?? [], plan, citation, label });
   });
 
   const StatusRing = define("StatusRing", {}, () => {
@@ -238,6 +239,9 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {} }, citatio
   const AdviceSteps = define("AdviceSteps", {}, () =>
     panel("generated-advice", "Next steps", stepList(brief.advice)));
 
+  const WeatherStrip = define("WeatherStrip", {}, () => weatherStrip(h, brief.weather, citation, "h4"));
+  const HazardCard = define("HazardCard", {}, () => hazardCard(h, brief.hazards, citation, "h4"));
+
   const PlanSteps = define("PlanSteps", {}, () => plan && panel("generated-plan", "Plan B",
     h("strong", { className: "generated-plan-route" }, label(plan.route, 150)),
     h("p", null, label(plan.why, 220)),
@@ -281,8 +285,9 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {} }, citatio
       !feeds.length && !extra.size && h("p", { className: "generated-caption" }, "No sources in this brief."));
   });
 
-  const children = [SoundMap, StatusRing, IncidentTimeline, ImpactChart, AdviceSteps, PlanSteps, SourceGrid];
-  const Card = define("Card", { children: z.array(z.union(children.map((child) => child.ref))).max(7) },
+  const children = [SoundMap, StatusRing, IncidentTimeline, ImpactChart, AdviceSteps, PlanSteps, SourceGrid,
+    WeatherStrip, HazardCard];
+  const Card = define("Card", { children: z.array(z.union(children.map((child) => child.ref))).max(9) },
     ({ props, renderNode }) => h("div", { className: "generated-card", "data-verdict": brief.status },
       renderNode(props.children)));
   return createLibrary({ root: "Card", components: [Card, ...children] });
