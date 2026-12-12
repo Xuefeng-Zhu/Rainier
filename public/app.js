@@ -10,11 +10,14 @@ const snapshotKey = "seattle-ferry-bridge-radar.snapshot";
 const generativeView = $("generative-view");
 const generativeStatus = $("generative-status");
 const generativeContent = $("generative-content");
+const generativeRetry = $("generative-retry");
+const verdict = $("verdict");
+const hero = verdict.closest(".hero");
 
 const verdicts = {
-  ok: ["Good to go.", "Clear", "ok"],
-  watch: ["Heads up.", "Advisory", "warn"],
-  disrupted: ["Plan B.", "Disrupted", "cancel"],
+  clear: ["Clear", "ok"],
+  watch: ["Watch", "warn"],
+  disrupted: ["Disrupted", "cancel"],
 };
 const alertStyles = {
   NEW: ["warn", "works"],
@@ -24,11 +27,11 @@ const alertStyles = {
   CLEAR: ["ok", "check"],
 };
 const modeIcons = { ferry: "ferry", bus: "bus", weather: "weather" };
-const toolIcons = {
-  check_official_sources: "shield",
-  search_local_news: "search",
-  extract_page: "page",
-  submit_brief: "check",
+const traceTools = {
+  check_official_sources: ["Checked official sources", "shield"],
+  search_local_news: ["Searched local news", "search"],
+  extract_page: ["Read a source page", "page"],
+  submit_brief: ["Prepared trip brief", "check"],
 };
 const resolved = /\b(?:back (?:on schedule|in service|to normal)|resumed|reopened|(?:alert|delay|closure|issue) (?:has been )?(?:cleared|resolved))\b/i;
 const cancelled = /\b(?:cancel(?:l)?(?:ed|ation)|will not (?:sail|run|operate))\b/i;
@@ -82,25 +85,43 @@ function sourceLink(url, label) {
   return link;
 }
 
+function rateLimitMessage(response) {
+  const seconds = Number(response.headers.get("Retry-After"));
+  if (!Number.isFinite(seconds) || seconds <= 0) return "Wait a moment, then try again.";
+  const minutes = Math.ceil(seconds / 60);
+  const wait = minutes === 1 ? "a minute" : `${minutes} minutes`;
+  return `Try again in about ${wait}.`;
+}
+
 function resetGenerativeView() {
   generativeRequest?.abort();
   generativeRequest = null;
   generativeReady = false;
   generativeStatus.hidden = true;
+  generativeRetry.hidden = true;
+  generativeView.removeAttribute("data-state");
 }
 
-generativeView.addEventListener("toggle", async () => {
-  if (!generativeView.open && !generativeReady) resetGenerativeView();
+async function generateBrief() {
   if (!generativeView.open || !latestResult || generativeRequest) return;
-
   const result = latestResult;
   const request = new AbortController();
   generativeRequest = request;
+  generativeRetry.hidden = true;
+  generativeView.dataset.state = "loading";
+  generativeStatus.textContent = "Generating your brief…";
   generativeStatus.hidden = false;
-  const fallback = () => {
+
+  const fallback = (error) => {
     if (generativeRequest !== request) return;
     resetGenerativeView();
-    generativeView.open = false;
+    generativeView.dataset.state = "error";
+    const response = error?.cause;
+    generativeStatus.textContent = response?.status === 429
+      ? "Too many requests from this connection. " + rateLimitMessage(response)
+      : "The generated brief is temporarily unavailable. Your trip advice is above.";
+    generativeStatus.hidden = false;
+    generativeRetry.hidden = false;
   };
 
   try {
@@ -109,11 +130,22 @@ generativeView.addEventListener("toggle", async () => {
     await renderBriefUI(generativeContent, result, citations, request.signal, fallback);
     if (generativeRequest === request) {
       generativeReady = true;
+      generativeView.removeAttribute("data-state");
       generativeStatus.hidden = true;
     }
-  } catch {
-    fallback();
+  } catch (error) {
+    fallback(error);
   }
+}
+
+generativeView.addEventListener("toggle", () => {
+  if (generativeView.open) generateBrief();
+  else if (!generativeReady) resetGenerativeView();
+});
+
+generativeRetry.addEventListener("click", () => {
+  generativeView.querySelector("summary").focus();
+  generateBrief();
 });
 
 function loadSnapshot() {
@@ -227,13 +259,14 @@ function renderTrace(steps, demoMode) {
   $("trace-steps").replaceChildren(...steps.map((step) => {
     const row = element("li");
     const marker = element("span", "timeline-icon");
-    marker.append(icon(toolIcons[step.tool] || "trace"));
+    const [label, iconName] = traceTools[step.tool] || [step.tool, "trace"];
+    marker.append(icon(iconName));
     const detail = element("div");
     const heading = element("div", "step-heading");
-    heading.append(element("code", "", step.tool), element("span", "mono", `${step.ms} ms`));
+    heading.append(element("strong", "", label), element("span", "mono", `${step.ms} ms`));
     const count = step.result_count;
-    const args = step.args_summary.length > 120 ? step.args_summary.slice(0, 119) + "…" : step.args_summary;
-    detail.append(heading, element("p", "", [args, `${count} result${count === 1 ? "" : "s"}`].filter(Boolean).join(" · ")));
+    const activity = [step.args_summary, `${count} result${count === 1 ? "" : "s"}`];
+    detail.append(heading, element("p", "", activity.filter(Boolean).join(" · ")));
     row.append(marker, detail);
     return row;
   }));
@@ -241,7 +274,7 @@ function renderTrace(steps, demoMode) {
 
 function renderBrief(result, trip) {
   const { brief, checked_at: checkedAt, demo_mode: demoMode } = result;
-  const [headline, label, tone] = verdicts[brief.status === "clear" ? "ok" : brief.status];
+  const [label, tone] = verdicts[brief.status === "ok" ? "clear" : brief.status];
   const [time, date] = checkedAt.split(", ");
   const changedSources = new Set(result.changed);
   const entries = brief.disruptions.map((item) => ({
@@ -255,41 +288,19 @@ function renderBrief(result, trip) {
   $("checked-date").textContent = date || "";
   $("checked-time").textContent = time;
   $("checked-at").hidden = false;
-  $("verdict").textContent = headline;
-  $("verdict-label").textContent = label;
-  $("verdict-label").className = "hero-status mono tone-" + tone;
-  $("verdict-label").hidden = false;
+  hero.dataset.state = "result";
+  verdict.textContent = label;
+  verdict.className = "tone-" + tone;
   $("trip-copy").textContent = trip;
 
-  const top = entries.find(({ tag }) => tag !== "RESOLVED");
-  const notice = $("top-disruption");
-  notice.hidden = !top;
-  if (top) {
-    const href = safeUrl(top.item.source_url);
-    if (href) {
-      notice.href = href;
-      notice.target = "_blank";
-      notice.rel = "noopener noreferrer";
-    } else {
-      notice.removeAttribute("href");
-    }
-    $("notice-text").textContent = "Heads up · " + top.item.title;
-  }
-
-  const stops = trip.split("→").map((stop) => stop.trim()).filter(Boolean);
-  const route = stops.length > 1 && stops.length <= 4 ? stops : [trip];
-  $("journey-stops").replaceChildren(...route.map((stop) => element("li", "", stop)));
   $("headline").textContent = brief.headline;
   $("advice").replaceChildren(...brief.advice.map((step) => element("li", "", step)));
   renderUpdates(result, trip, entries);
   renderTrace(result.trace || [], demoMode);
   renderSources(result.sources, result.changed);
-  $("check-credit").textContent = demoMode
-    ? "Checked live with Tavily Search + Extract · Demo mode"
-    : "Checked live by Claude with Tavily Search + Extract";
   latestResult = result;
   $("results").hidden = false;
-  $("announcement").textContent = headline + " " + brief.headline;
+  $("announcement").textContent = "";
 }
 
 async function checkTrip(trip) {
@@ -303,54 +314,46 @@ async function checkTrip(trip) {
   controls.forEach((control) => { control.disabled = true; });
   $("error").hidden = true;
   $("results").hidden = true;
-  $("top-disruption").hidden = true;
   $("checked-at").hidden = true;
-  $("verdict-label").hidden = true;
-  $("verdict").textContent = "Checking…";
+  hero.dataset.state = "checking";
+  verdict.className = "";
+  verdict.textContent = "Checking your trip…";
   $("trip-copy").textContent = trip;
-
-  const steps = [
-    "Reading official ferry and transit bulletins",
-    "Looking for updates along your route",
-    "Preparing your trip brief",
-  ].map((label) => element("li", "", label));
-  steps[0].setAttribute("aria-current", "step");
-  $("loading-steps").replaceChildren(...steps);
   $("loading").hidden = false;
   $("announcement").textContent = "Checking your trip.";
-  let step = 0;
-  const progress = setInterval(() => {
-    steps[step].removeAttribute("aria-current");
-    step += 1;
-    steps[step].setAttribute("aria-current", "step");
-    if (step === steps.length - 1) clearInterval(progress);
-  }, 1800);
 
   try {
     const response = await fetch("/api/radar", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ trip, prev: loadSnapshot() }),
+    }).catch(() => {
+      throw new Error("Check your connection, then try again.");
     });
+    if (!response.ok) throw new Error("Try again in a moment.", { cause: response });
     const result = await response.json();
-    if (!response.ok) {
-      throw new Error(typeof result.detail === "string" ? result.detail : "The trip check failed. Try again.");
-    }
     renderBrief(result, trip);
     saveSnapshot(result.snapshot);
     receivedBrief = true;
-    $("verdict").focus();
+    verdict.focus();
   } catch (error) {
-    $("verdict").textContent = "Check unavailable.";
+    const response = error.cause;
+    const limited = response?.status === 429;
+    const unavailable = response?.status === 503;
+    hero.dataset.state = "error";
+    verdict.textContent = "Check unavailable.";
     $("announcement").textContent = "";
-    $("error-message").textContent = error instanceof SyntaxError
-      ? "Sound Check received an incomplete response. Try again."
-      : error instanceof TypeError
-        ? "Sound Check couldn’t connect. Try again."
-        : error.message;
+    $("error-title").textContent = limited ? "Too many checks" : "We couldn’t check this trip";
+    $("error-message").textContent = limited
+      ? rateLimitMessage(response)
+      : unavailable
+        ? "Sound Check is temporarily unavailable. Try again in a moment."
+        : error instanceof SyntaxError || error instanceof TypeError
+          ? "We couldn’t read the trip check. Try again in a moment."
+          : error.message;
     $("error").hidden = false;
+    $("error").focus();
   } finally {
-    clearInterval(progress);
     $("loading").hidden = true;
     controls.forEach((control) => { control.disabled = false; });
     checking = false;

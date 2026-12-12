@@ -41,53 +41,37 @@
 
     <main class="wrap">
       <section class="hero" aria-labelledby="verdict">
-        <p id="verdict-label" class="hero-status mono" hidden></p>
         <h1 id="verdict" tabindex="-1">Check your trip.</h1>
         <p id="trip-copy" class="trip-copy">Live ferry, bridge, road, and transit updates.</p>
-        <a id="top-disruption" class="hero-notice" hidden>
-          <svg class="icon" aria-hidden="true"><use href="#icon-works"></use></svg>
-          <span id="notice-text"></span>
-        </a>
       </section>
 
       <p id="announcement" class="sr-only" role="status"></p>
       <div id="results" hidden>
         <section class="journey frosted" aria-labelledby="journey-title">
-          <header class="journey-header">
-            <h2 id="journey-title" class="mono">Your crossing</h2>
-            <div class="journey-actions">
-              <a href="#trip">Edit trip</a>
-              <button id="recheck" type="button">Recheck</button>
-            </div>
-          </header>
-          <ol id="journey-stops" class="journey-stops" aria-label="Requested route"></ol>
+          <h2 id="journey-title" class="mono">What to do</h2>
           <p id="headline" class="crossing-headline"></p>
           <ul id="advice" class="advice"></ul>
+          <div class="journey-actions">
+            <a href="#trip">Edit trip</a>
+            <button id="recheck" type="button">Recheck</button>
+          </div>
         </section>
 
-        <details id="generative-view" class="generative-view frosted">
-          <summary>
-            <span class="summary-label">
-              <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
-              Generative view
-            </span>
-            <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
-          </summary>
-          <p id="generative-status" role="status" hidden>Generating brief…</p>
-          <div id="generative-content"></div>
-        </details>
-
-        <section class="updates" aria-labelledby="updates-title">
-          <h2 id="updates-title">What changed</h2>
-          <p id="monitor" class="monitor" hidden></p>
-          <ul id="updates-list" class="alert-list frosted"></ul>
-        </section>
-
-        <footer class="provenance">
-          <p class="credit">
-            <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
-            <span id="check-credit">Checked live by Claude with Tavily Search + Extract</span>
-          </p>
+        <div class="brief-details">
+          <details id="generative-view" class="generative-view frosted">
+            <summary>
+              <span class="summary-label">
+                <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
+                Generative view
+              </span>
+              <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+            </summary>
+            <div class="generative-body">
+              <p id="generative-status" role="status" hidden></p>
+              <button id="generative-retry" class="secondary" type="button" hidden>Retry Generative view</button>
+              <div id="generative-content"></div>
+            </div>
+          </details>
           <details id="trace" class="disclosure-panel" hidden>
             <summary>
               <span class="summary-label">
@@ -98,24 +82,43 @@
             </summary>
             <ol id="trace-steps" class="timeline"></ol>
           </details>
-          <details id="sources" class="disclosure-panel" hidden>
-            <summary>
-              <span class="summary-label">
-                <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
-                Sources checked
-              </span>
-              <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
-            </summary>
-            <ul id="source-list" class="source-list"></ul>
-          </details>
-        </footer>
+        </div>
+
+        <section class="updates" aria-labelledby="updates-title">
+          <h2 id="updates-title">What changed</h2>
+          <p id="monitor" class="monitor" hidden></p>
+          <ul id="updates-list" class="alert-list frosted"></ul>
+        </section>
+
+        <details id="sources" class="disclosure-panel" hidden>
+          <summary>
+            <span class="summary-label">
+              <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
+              Sources checked
+            </span>
+            <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+          </summary>
+          <ul id="source-list" class="source-list"></ul>
+        </details>
       </div>
+
+      <div id="loading" class="feedback frosted" aria-hidden="true" hidden>
+        <div class="skeleton"></div>
+        <div class="skeleton"></div>
+        <div class="skeleton"></div>
+      </div>
+      <section id="error" class="feedback frosted error" aria-labelledby="error-title"
+               aria-describedby="error-message" tabindex="-1" hidden>
+        <h2 id="error-title"></h2>
+        <p id="error-message"></p>
+        <button id="retry" class="secondary" type="button">Try again</button>
+      </section>
 
       <form id="trip-form" class="trip-form frosted">
         <label for="trip">Your trip</label>
         <div class="trip-controls">
           <input id="trip" name="trip" type="text" maxlength="500" required
-                 placeholder="e.g. Bainbridge to Seattle, 7:55 am ferry">
+                 placeholder="e.g. Bainbridge to Seattle, 7:55 am">
           <button id="submit" class="primary" type="submit">Check trip <span aria-hidden="true">→</span></button>
         </div>
         <div class="presets" role="group" aria-label="Suggested trips">
@@ -125,20 +128,17 @@
           <button type="button" data-trip="Fauntleroy → Vashon ferry">Fauntleroy → Vashon</button>
         </div>
       </form>
-
-      <section id="loading" class="feedback frosted" aria-labelledby="loading-title" hidden>
-        <h2 id="loading-title"><span class="spinner" aria-hidden="true"></span> Checking your trip</h2>
-        <ol id="loading-steps" class="loading-steps"></ol>
-      </section>
-      <div id="error" class="feedback frosted error" hidden>
-        <p id="error-message" role="alert"></p>
-        <button id="retry" type="button">Try again</button>
-      </div>
     </main>
 
-    <footer class="photo-credit wrap">
-      <a href="https://commons.wikimedia.org/wiki/File:Ferry_Wenatchee_enroute_to_Bainbridge_Island_WA.jpg">Photo by Tobias Eigen</a>
-      · <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>
+    <footer class="site-footer wrap">
+      <p class="credit">
+        <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
+        Built with Claude + Tavily
+      </p>
+      <p class="photo-credit">
+        <a href="https://commons.wikimedia.org/wiki/File:Ferry_Wenatchee_enroute_to_Bainbridge_Island_WA.jpg">Photo by Tobias Eigen</a>
+        · <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>
+      </p>
     </footer>
   </div>
 </body>

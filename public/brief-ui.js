@@ -15,7 +15,8 @@ function briefLibrary(citations) {
   const List = define("List", { items: z.array(z.string()) }, ({ props }) =>
     h("ul", { className: "advice" }, props.items.map((item, index) => h("li", { key: index }, item))));
   const Badge = define("Badge", { label: z.enum(Object.keys(badgeTones)) }, ({ props }) =>
-    h("span", { className: "badge tone-" + badgeTones[props.label] }, props.label));
+    h("span", { className: "badge tone-" + badgeTones[props.label] },
+      props.label === "Advisory" ? "Watch" : props.label));
   const Link = define("Link", { label: z.string(), url: z.string() }, ({ props }) => {
     const href = citations.get(props.url);
     return href
@@ -38,7 +39,7 @@ async function* briefEvents(result, signal) {
     signal,
   });
   if (!response.ok || !response.body || !response.headers.get("content-type")?.startsWith("text/event-stream")) {
-    throw new Error("Brief stream is unavailable");
+    throw new Error("Brief stream is unavailable", { cause: response });
   }
 
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
