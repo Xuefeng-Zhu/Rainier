@@ -62,6 +62,48 @@
       </form>
 
       <p id="announcement" class="sr-only" role="status"></p>
+      <div id="loading" class="feedback checking-panel frosted" hidden>
+        <div class="radar" aria-hidden="true">
+          <div class="radar-sweep"></div>
+          <div class="radar-ping"></div>
+          <div class="radar-ping"></div>
+          <svg class="radar-grid" viewBox="0 0 160 160" fill="none">
+            <g stroke="currentColor">
+              <circle cx="80" cy="80" r="24"/>
+              <circle cx="80" cy="80" r="48"/>
+              <circle cx="80" cy="80" r="72"/>
+              <path d="M80 0v160M0 80h160" stroke-dasharray="2 4"/>
+              <path d="M80 3v9m0 136v9M3 80h9m136 0h9"/>
+            </g>
+            <circle cx="80" cy="80" r="2" fill="currentColor"/>
+            <circle class="radar-blip" cx="57" cy="52" r="3"/>
+            <circle class="radar-blip" cx="123" cy="66" r="3"/>
+            <circle class="radar-blip" cx="92" cy="117" r="3"/>
+          </svg>
+        </div>
+        <ol id="checking-steps" class="checking-steps" aria-label="Trip check progress" role="list">
+          <li>
+            <span class="checking-marker" aria-hidden="true"></span>
+            <span class="checking-step-status sr-only"></span>
+            <span class="checking-step-label">Reading ferry bulletins (WSF)</span>
+          </li>
+          <li>
+            <span class="checking-marker" aria-hidden="true"></span>
+            <span class="checking-step-status sr-only"></span>
+            <span class="checking-step-label">Checking Sound Transit &amp; Metro alerts</span>
+          </li>
+          <li>
+            <span class="checking-marker" aria-hidden="true"></span>
+            <span class="checking-step-status sr-only"></span>
+            <span class="checking-step-label">Scanning local news with Tavily</span>
+          </li>
+          <li>
+            <span class="checking-marker" aria-hidden="true"></span>
+            <span class="checking-step-status sr-only"></span>
+            <span class="checking-step-label">Claude is writing your brief</span>
+          </li>
+        </ol>
+      </div>
       <div id="results" hidden>
         <section class="journey frosted" aria-labelledby="journey-title">
           <h2 id="journey-title" class="mono">What to do</h2>
@@ -137,11 +179,6 @@
         </details>
       </div>
 
-      <div id="loading" class="feedback frosted" aria-hidden="true" hidden>
-        <div class="skeleton"></div>
-        <div class="skeleton"></div>
-        <div class="skeleton"></div>
-      </div>
       <section id="error" class="feedback frosted error" aria-labelledby="error-title"
                aria-describedby="error-message" tabindex="-1" hidden>
         <h2 id="error-title"></h2>

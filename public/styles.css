@@ -352,18 +352,84 @@ main:has(#results:not([hidden])) .presets button { flex: none; white-space: nowr
 }
 .presets { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
 .trip-form .primary:hover:not(:disabled) { background: #c1f8dc; }
+.trip-form .primary:disabled { background-color: #a5d9c4; opacity: 1; }
 .feedback { padding: 17px; }
-.skeleton {
-  height: 12px;
-  width: 80%;
-  border-radius: 6px;
-  background: #c8e3fc29;
-  animation: breathe 2.2s ease-in-out infinite alternate;
+.checking-panel {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  background:
+    radial-gradient(ellipse at 50% 0%, #96e9d01a, transparent 60%),
+    linear-gradient(150deg, #324657e6, #192634f2 80%);
 }
-.skeleton:first-child { width: 36%; height: 18px; background: #c8e3fc40; }
-.skeleton:last-child { width: 60%; }
-.skeleton + .skeleton { margin-top: 12px; }
-@keyframes breathe { to { opacity: .55; } }
+.radar {
+  position: relative;
+  isolation: isolate;
+  width: clamp(128px, 36vw, 164px);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid #a7efcb70;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 26%, #315661, #122935 72%);
+  box-shadow: 0 0 26px #a7efcb1c, inset 0 0 20px #101923b3;
+}
+.radar-sweep {
+  position: absolute;
+  inset: 0;
+  background: conic-gradient(from 40deg, transparent 0 278deg, #a7efcb00 278deg, #a7efcb72 359deg, #c0ffdf 360deg);
+}
+.radar-grid { position: absolute; inset: 0; width: 100%; height: 100%; color: #a7efcb52; }
+.radar-ping {
+  position: absolute;
+  inset: 25%;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  opacity: 0;
+}
+.radar-blip { fill: #56747b; }
+.radar-blip[data-state="done"] { fill: var(--accent); }
+.radar-blip[data-state="current"] { fill: #e4fff2; filter: drop-shadow(0 0 4px var(--accent)); }
+.checking-steps {
+  width: min(100%, 370px);
+  padding: 3px 9px;
+  border: 1px solid var(--rule);
+  border-radius: 11px;
+  background: #10192365;
+}
+.checking-steps li {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  min-height: 34px;
+  padding: 5px;
+  color: var(--muted);
+  font-size: .84rem;
+}
+.checking-steps li + li { border-top: 1px solid #d9edff24; }
+.checking-steps li[data-state="current"] { color: var(--ink); font-weight: 700; }
+.checking-marker {
+  display: grid;
+  width: 15px;
+  height: 15px;
+  place-items: center;
+  border: 1px solid #d9edff66;
+  border-radius: 50%;
+}
+[data-state="current"] > .checking-marker {
+  border-color: var(--accent);
+  background: radial-gradient(circle, var(--accent) 0 27%, transparent 32%);
+  box-shadow: 0 0 9px #a7efcb4d;
+}
+[data-state="done"] > .checking-marker { border-color: #a7efcb70; color: var(--accent); background: var(--ok-bg); }
+[data-state="done"] > .checking-marker::after {
+  width: 6px;
+  height: 3px;
+  border: solid currentColor;
+  border-width: 0 0 1.5px 1.5px;
+  transform: translateY(-1px) rotate(-45deg);
+  content: "";
+}
 .error { border-color: #ffb4ad6b; }
 .error h2 { color: var(--cancel); font-size: 1.1rem; }
 .error p { margin-top: 5px; color: var(--muted); font-size: .9rem; }
@@ -407,6 +473,32 @@ main:has(#results:not([hidden])) .presets button { flex: none; white-space: nowr
   .alert { gap: 5px 12px; padding-block: 12px; }
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .radar-sweep { animation: radar-sweep 4s linear infinite; }
+  .radar-ping { animation: radar-ping 3.6s ease-out infinite; }
+  .radar-ping + .radar-ping { animation-delay: 1.8s; }
+  .radar-blip { transition: fill .25s, filter .25s; }
+  .trip-form .primary:disabled {
+    background-image: linear-gradient(110deg, transparent 35%, #fff6 50%, transparent 65%);
+    background-size: 240% 100%;
+    animation: checking-shimmer 2.8s ease-in-out infinite;
+  }
+  .checking-complete { animation: checking-out .24s ease-in both; }
+  .checking-complete .radar-sweep, .checking-complete .radar-ping { animation-play-state: paused; }
+  #results:not([hidden]) { animation: brief-in .34s ease-out both; }
+}
+@keyframes radar-sweep { to { transform: rotate(1turn); } }
+@keyframes radar-ping {
+  from { opacity: .65; transform: scale(.18); }
+  to { opacity: 0; transform: scale(2); }
+}
+@keyframes checking-shimmer {
+  from { background-position: 100% 0; }
+  65%, to { background-position: -70% 0; }
+}
+@keyframes checking-out { to { opacity: 0; transform: scale(.98); } }
+@keyframes brief-in { from { opacity: 0; transform: translateY(6px); } }
+
 @media (prefers-reduced-motion: reduce) {
-  .skeleton { animation: none; }
+  .radar { display: none; }
 }

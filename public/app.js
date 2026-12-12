@@ -13,6 +13,9 @@ const generativeContent = $("generative-content");
 const generativeRetry = $("generative-retry");
 const verdict = $("verdict");
 const hero = verdict.closest(".hero");
+const loading = $("loading");
+const checkingSteps = Array.from($("checking-steps").children);
+const radarBlips = Array.from(loading.querySelectorAll(".radar-blip"));
 
 const verdicts = {
   clear: ["Clear", "ok"],
@@ -350,6 +353,21 @@ function renderBrief(result, trip) {
   $("announcement").textContent = "";
 }
 
+function showCheckingStep(activeStep) {
+  checkingSteps.forEach((step, index) => {
+    const state = index < activeStep ? "done" : index === activeStep ? "current" : "pending";
+    step.dataset.state = state;
+    if (state === "current") step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
+    step.querySelector(".checking-step-status").textContent =
+      state === "done" ? "Complete: " : state === "pending" ? "Pending: " : "";
+    if (radarBlips[index]) radarBlips[index].dataset.state = state;
+  });
+  if (activeStep < checkingSteps.length) {
+    $("announcement").textContent = checkingSteps[activeStep].querySelector(".checking-step-label").textContent;
+  }
+}
+
 async function checkTrip(trip) {
   if (checking || !trip) return;
 
@@ -367,8 +385,15 @@ async function checkTrip(trip) {
   verdict.className = "";
   verdict.textContent = "Checking your trip…";
   $("trip-copy").textContent = trip;
-  $("loading").hidden = false;
-  $("announcement").textContent = "Checking your trip.";
+  let activeStep = 0;
+  showCheckingStep(activeStep);
+  loading.hidden = false;
+  // The radar API returns its trace with the completed brief.
+  const progressTimer = setInterval(() => {
+    activeStep += 1;
+    showCheckingStep(activeStep);
+    if (activeStep === checkingSteps.length - 1) clearInterval(progressTimer);
+  }, 3500);
 
   try {
     const response = await fetch("/api/radar", {
@@ -380,11 +405,17 @@ async function checkTrip(trip) {
     });
     if (!response.ok) throw new Error("Try again in a moment.", { cause: response });
     const result = await response.json();
+    clearInterval(progressTimer);
+    showCheckingStep(checkingSteps.length);
+    loading.classList.add("checking-complete");
+    await Promise.allSettled(loading.getAnimations().map((animation) => animation.finished));
+    loading.hidden = true;
     renderBrief(result, trip);
     saveSnapshot(result.snapshot);
     receivedBrief = true;
     verdict.focus();
   } catch (error) {
+    loading.hidden = true;
     const response = error.cause;
     const limited = response?.status === 429;
     const unavailable = response?.status === 503;
@@ -402,7 +433,8 @@ async function checkTrip(trip) {
     $("error").hidden = false;
     $("error").focus();
   } finally {
-    $("loading").hidden = true;
+    clearInterval(progressTimer);
+    loading.classList.remove("checking-complete");
     controls.forEach((control) => { control.disabled = false; });
     checking = false;
   }
