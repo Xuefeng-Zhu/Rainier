@@ -1,6 +1,7 @@
 """Mobile browser checks. Run with Playwright and its WebKit browser installed."""
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -36,6 +37,12 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
         "checked_at": "7:30 AM PT",
         "brief": {
             "status": "disrupted", "headline": "Review your trip", "advice": ["Check schedules."],
+            "departure_is_night": False,
+            "weather": [{
+                "label": "Bainbridge", "time": "2026-12-12T07:00:00-08:00", "temp_f": 46,
+                "wind_mph": 12, "gust_mph": None, "precip_pct": 80, "summary": "Rain",
+                "source_url": "https://weather.gov",
+            }],
             "disruptions": [
                 {
                     "where": place, "title": title, "affects_user": True,
@@ -59,6 +66,8 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
 
     try:
         page.goto(ORIGIN)
+        body = page.locator("body")
+        playwright.expect(body).to_have_attribute("data-weather", "overcast")
         page.locator("#trip").fill("Bainbridge to Seattle, 7:55 am")
         page.locator("#submit").click()
         playwright.expect(page.locator(".sailing-scene")).to_be_visible()
@@ -82,6 +91,12 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
 
         board = page.locator("#departure-board")
         playwright.expect(board).to_be_visible()
+        playwright.expect(body).to_have_attribute("data-weather", "rain")
+        rain = page.locator('.weather-sky[data-scene="rain"]')
+        page.wait_for_function("""() => {
+            const opacity = Number(document.querySelector('[data-scene="rain"]')?.style.opacity);
+            return opacity > 0 && opacity < 1 && !!document.querySelector('[data-scene="overcast"]');
+        }""")
         playwright.expect(page.locator("#loading")).to_be_hidden()
         phases = page.evaluate("dockPhases")
         assert phases[0][0] is False
@@ -101,11 +116,70 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
         assert page.evaluate("document.documentElement.scrollWidth") == 390
 
         response["brief"].update(status="clear", disruptions=[], plan_b=None)
+        response["brief"]["hazards"] = [{
+            "title": "Wind Advisory", "severity": "moderate", "area": "Puget Sound",
+            "impact": "Rough crossings", "until": None, "source_url": "https://weather.gov",
+        }]
+        response["brief"]["departure_is_night"] = True
         page.locator("#recheck").click()
         playwright.expect(board).to_be_hidden()
         page.wait_for_function("!document.querySelector('#loading').hidden")
         pending.pop().fulfill(json=response)
         playwright.expect(board.locator(".departure-status")).to_have_text(["ON TIME"])
+        playwright.expect(body).to_have_attribute("data-weather", "wind")
+        playwright.expect(body).to_have_attribute("data-weather-night", "")
+        playwright.expect(rain).to_have_count(0)
+        assert page.evaluate("document.documentElement.scrollWidth") == 390
         assert board.locator(".sr-only").all_text_contents() == ["Bainbridge to Seattle"]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("motion", ["no-preference", "reduce"])
+def test_weather_demo_draws_and_pauses_mobile_particles(webkit, motion):
+    page = webkit.new_page(
+        viewport={"width": 390, "height": 844}, device_scale_factor=3, is_mobile=True,
+        has_touch=True, reduced_motion=motion,
+    )
+    page.route(f"{ORIGIN}/**", lambda route: route.fulfill(
+        path=PUBLIC / (urlsplit(route.request.url).path.strip("/") or "index.html"),
+    ))
+    page.route(f"{ORIGIN}/api/health", lambda route: route.fulfill(json={"ok": True}))
+    page.add_init_script("""(() => {
+        const ctx = CanvasRenderingContext2D.prototype;
+        const { clearRect, stroke } = ctx;
+        window.particleCounts = [];
+        ctx.clearRect = function (...args) {
+            if (this.canvas.closest('#weather-scene')) particleCounts.push(0);
+            return clearRect.apply(this, args);
+        };
+        ctx.stroke = function (...args) {
+            if (this.canvas.closest('#weather-scene')) particleCounts[particleCounts.length - 1]++;
+            return stroke.apply(this, args);
+        };
+    })()""")
+    try:
+        page.goto(f"{ORIGIN}/?weather=rain")
+        playwright.expect(page.locator("body")).to_have_attribute("data-weather", "rain")
+        page.wait_for_function("particleCounts.length > 2")
+        assert page.evaluate("Math.max(...particleCounts)") == (36 if motion == "reduce" else 102)
+        sky = page.locator('[data-scene="rain"]')
+        assert sky.evaluate("el => parseFloat(getComputedStyle(el, '::before').animationDuration)") == (
+            pytest.approx(156.8) if motion == "reduce" else 49
+        )
+        assert page.evaluate("document.documentElement.scrollWidth") == 390
+        page.evaluate("""() => {
+            Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+            document.dispatchEvent(new Event('visibilitychange'));
+            window.pausedCount = particleCounts.length;
+        }""")
+        assert sky.evaluate("el => getComputedStyle(el, '::before').animationPlayState") == "paused"
+        page.evaluate("() => new Promise(resolve => setTimeout(resolve, 100))")
+        assert page.evaluate("particleCounts.length === pausedCount")
+        page.evaluate("""() => {
+            delete document.hidden;
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""")
+        page.wait_for_function("particleCounts.length > pausedCount")
     finally:
         page.close()

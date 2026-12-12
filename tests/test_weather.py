@@ -127,6 +127,16 @@ def test_weather_departure_and_point_aliases():
     assert weather.departure_time(TRIP + " today", NOW.replace(hour=8)).day == 12
 
 
+def test_departure_lighting_changes_within_the_sunset_forecast_hour():
+    trip = "Bainbridge to Seattle at {} today"
+    before = weather.departure_time(trip.format("4:10 pm"), NOW)
+    after = weather.departure_time(trip.format("4:30 pm"), NOW)
+    assert not weather.departure_is_night(trip, before)
+    assert weather.departure_is_night(trip, after)
+    assert weather.departure_is_night("Unknown route", NOW)
+    assert not weather.departure_is_night(trip, after.replace(month=7))
+
+
 def test_weather_and_hazard_schema_validates_brief_with_empty_or_cited_data():
     brief = {"status": "clear", "headline": "Trip brief", "advice": ["Check the schedule."], "disruptions": []}
     empty = Brief.model_validate(brief)

@@ -22,8 +22,8 @@ from requests import RequestException
 from tavily import TavilyClient, errors as tavily_errors
 
 from api.weather import (
-    DEMO_WIND_TITLE, HAZARD_DOMAINS, Hazard, WeatherCheck, WeatherPoint,
-    check_weather, demo_weather, official_url, trip_points,
+    DEMO_DEPARTURE, DEMO_WIND_TITLE, HAZARD_DOMAINS, Hazard, WeatherCheck, WeatherPoint,
+    check_weather, demo_weather, departure_is_night, departure_time, official_url, trip_points,
 )
 
 DEFAULT_MODEL = "claude-haiku-5-5"
@@ -592,7 +592,10 @@ def demo_disruption() -> dict:
     )
     return {
         "checked_at": "7:30 AM PT, Simulated check",
-        "brief": brief.model_dump(mode="json"),
+        "brief": {
+            **brief.model_dump(mode="json"),
+            "departure_is_night": departure_is_night(DEMO_TRIP, DEMO_DEPARTURE),
+        },
         "snapshot": {},
         "changed": [],
         "first_check": True,
@@ -826,11 +829,13 @@ def radar(trip: str, prev: dict[str, str] | None = None) -> dict:
     snapshot, changed = monitor(feeds, prev or {})
     citations = feed_citations(feeds)
     checked = datetime.now(PT)
+    departure = check.weather.departure if check.weather is not None else departure_time(trip, checked)
     checked_at = checked.strftime("%I:%M %p PT, %a %b").lstrip("0")
     return {
         "checked_at": f"{checked_at} {checked.day}",
         "brief": {
             **brief.model_dump(mode="json"),
+            "departure_is_night": departure_is_night(trip, departure),
             "disruptions": cited_disruptions(brief, citations, changed),
             "plan_b": cited_plan_b(brief, citations, is_demo),
         },

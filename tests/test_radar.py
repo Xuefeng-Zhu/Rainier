@@ -431,6 +431,7 @@ def test_simulated_disruption_is_explicit_and_provider_free(monkeypatch, sdk):
         result = client.post("/api/radar", json=body).json()
         assert result["demo_sample"] is True
         assert result["brief"]["status"] == "disrupted"
+        assert result["brief"]["departure_is_night"] is False
         assert result["trace"] == []
     core.TavilyClient.assert_not_called()
 

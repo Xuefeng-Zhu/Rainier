@@ -1,4 +1,5 @@
 anthropic>=0.80
+astral==3.2
 fastapi
 httpx
 requests

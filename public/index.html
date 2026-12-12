@@ -9,9 +9,10 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/palette.css">
+  <link rel="stylesheet" href="/weather-scene.css">
   <script src="/app.js" type="module"></script>
 </head>
-<body>
+<body data-weather="overcast">
   <svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="icon-waves" viewBox="0 0 24 24"><path d="M3 8c3-3 6-3 9 0s6 3 9 0M3 13c3-3 6-3 9 0s6 3 9 0M3 18c3-3 6-3 9 0s6 3 9 0"/></symbol>
     <symbol id="icon-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
@@ -28,7 +29,12 @@
     <symbol id="icon-page" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4m-9 4h6m-6 4h6"/></symbol>
   </svg>
   <div class="screen">
-    <div class="scene" aria-hidden="true"></div>
+    <div id="weather-scene" aria-hidden="true">
+      <div class="scene"></div>
+      <div class="weather-sky" data-scene="overcast"></div>
+      <div class="weather-sky" style="opacity: 0"></div>
+      <canvas></canvas>
+    </div>
     <header class="site-header wrap">
       <a class="brand" href="/">
         <span class="brand-symbol"><svg class="icon" aria-hidden="true"><use href="#icon-waves"></use></svg></span>

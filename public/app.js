@@ -1,4 +1,5 @@
 import { renderWeather } from "./weather.js";
+import { createWeatherScene } from "./weather-scene.js";
 
 const $ = (id) => document.getElementById(id);
 const form = $("trip-form");
@@ -19,6 +20,7 @@ const ferry = $("sailing-ferry");
 const departureBoard = $("departure-board");
 const generativeProgram = $("generative-program");
 const generativeAnnouncement = $("generative-announcement");
+const showTripWeather = createWeatherScene($("weather-scene"));
 
 const verdicts = {
   clear: ["Clear", "ok"],
@@ -484,6 +486,7 @@ function renderBrief(result, trip) {
   $("headline").textContent = brief.headline;
   $("advice").replaceChildren(...brief.advice.map((step) => element("li", "", step)));
   renderWeather($("weather-layer"), brief, sourceLink);
+  showTripWeather(brief);
   renderPlanB(brief.plan_b);
   renderUpdates(result, trip, entries);
   renderTrace(result.trace || []);

@@ -1,0 +1,126 @@
+#weather-scene {
+  position: fixed;
+  z-index: -1;
+  isolation: isolate;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(180deg, var(--scene-top), var(--surface) 67%, #192e39);
+  --weather-tempo: 1;
+}
+#weather-scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, #14232d25, #14232d38 35%, #14232d16 72%, #14232d43);
+}
+#weather-scene canvas,
+.weather-sky {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#weather-scene canvas { transform: translateZ(0); }
+.weather-sky {
+  --cloud-color: #aac8d554;
+  --cloud-shadow: #172d4170;
+  --near-speed: 31s;
+  --far-speed: 49s;
+  background: var(--weather-wash, transparent);
+}
+.weather-sky[data-scene]::before,
+.weather-sky[data-scene]::after {
+  content: "";
+  position: absolute;
+  inset: -5% -25%;
+  animation: weather-far calc(var(--far-speed) * var(--weather-tempo)) ease-in-out infinite alternate;
+}
+.weather-sky[data-scene]::before {
+  background:
+    radial-gradient(ellipse 34% 11% at 22% 17%, var(--cloud-color), transparent 100%),
+    radial-gradient(ellipse 31% 8% at 75% 26%, var(--cloud-color), transparent 100%),
+    radial-gradient(ellipse 41% 9% at 65% 9%, var(--cloud-shadow), transparent 100%),
+    radial-gradient(ellipse 38% 8% at 12% 63%, var(--cloud-shadow), transparent 100%);
+}
+.weather-sky[data-scene]::after {
+  background:
+    radial-gradient(ellipse 31% 8% at 45% 20%, var(--cloud-shadow), transparent 100%),
+    radial-gradient(ellipse 33% 7% at 86% 36%, var(--cloud-color), transparent 100%),
+    radial-gradient(ellipse 41% 9% at 22% 42%, var(--cloud-color), transparent 100%),
+    radial-gradient(ellipse 36% 10% at 59% 79%, var(--cloud-color), transparent 100%);
+  animation: weather-near calc(var(--near-speed) * var(--weather-tempo)) ease-in-out infinite alternate;
+}
+.weather-sky[data-scene="rain"] {
+  --cloud-color: #6c9ab553;
+  --cloud-shadow: #14232d9c;
+  --weather-wash: linear-gradient(155deg, #1529385c, #1e3947a8 68%, #223d4b);
+}
+.weather-sky[data-scene="wind"] {
+  --cloud-color: #a8d6ec65;
+  --cloud-shadow: #14232dab;
+  --weather-wash: linear-gradient(165deg, #14232d83, #31526155 59%, #1a3642cb);
+  --near-speed: 5.5s;
+  --far-speed: 8s;
+}
+.weather-sky[data-scene="wind"]::after {
+  animation-name: weather-sway;
+}
+.weather-sky[data-scene="snow"] {
+  --cloud-color: #bed3da65;
+  --weather-wash: linear-gradient(155deg, #37546156, #37546185 62%, #263f4b);
+}
+.weather-sky[data-scene="fog"] {
+  --cloud-color: #bed3da85;
+  --cloud-shadow: #5578868c;
+  --weather-wash: linear-gradient(175deg, #344d5b30, #62828e51 61%, #294654);
+  --near-speed: 16s;
+  --far-speed: 28s;
+}
+.weather-sky[data-scene="fog"]::before {
+  background:
+    radial-gradient(ellipse 61% 10% at 43% 18%, var(--cloud-color), transparent 100%),
+    radial-gradient(ellipse 63% 11% at 50% 50%, var(--cloud-color), transparent 100%),
+    radial-gradient(ellipse 65% 11% at 90% 83%, var(--cloud-color), transparent 100%);
+}
+.weather-sky[data-scene="fog"]::after {
+  background:
+    radial-gradient(ellipse 64% 13% at 19% 35%, var(--cloud-color), transparent 100%),
+    radial-gradient(ellipse 65% 11% at 87% 65%, var(--cloud-color), transparent 100%),
+    radial-gradient(ellipse 66% 9% at 43% 94%, var(--cloud-shadow), transparent 100%);
+  animation-direction: alternate-reverse;
+}
+.weather-sky[data-scene="clear"] {
+  --cloud-color: #bed3da4a;
+  --cloud-shadow: #27435739;
+  --weather-wash:
+    radial-gradient(ellipse at 77% 12%, #ffe2b899, #c99d6c42 25%, transparent 54%),
+    linear-gradient(170deg, #2b536b36, transparent 45%, #1d4c536b 82%, #1a3946);
+}
+.weather-sky[data-night] {
+  --cloud-color: #5476844a;
+  --cloud-shadow: #0b1826a1;
+  --weather-wash: linear-gradient(175deg, #0b1729e8, #152d46c9 47%, #0b1b2be8);
+}
+#weather-scene[data-paused] .weather-sky::before,
+#weather-scene[data-paused] .weather-sky::after {
+  animation-play-state: paused;
+}
+
+@keyframes weather-far {
+  from { transform: translate3d(-6%, 0, 0); }
+  to { transform: translate3d(8%, 1%, 0); }
+}
+@keyframes weather-near {
+  from { transform: translate3d(10%, 0, 0); }
+  to { transform: translate3d(-9%, -1%, 0); }
+}
+@keyframes weather-sway {
+  from { transform: translate3d(-12%, 0, 0) rotate(-1.1deg); }
+  55% { transform: translate3d(3%, -1%, 0) rotate(.6deg); }
+  to { transform: translate3d(13%, 1%, 0) rotate(-.4deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #weather-scene { --weather-tempo: 3.2; }
+}

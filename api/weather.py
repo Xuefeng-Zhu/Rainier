@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 import requests
+from astral import Observer
+from astral.sun import daylight
 from pydantic import AwareDatetime, BaseModel, Field, HttpUrl, StringConstraints, ValidationError
 
 NWS = "https://api.weather.gov"
@@ -138,6 +140,17 @@ def departure_time(trip: str, now: datetime) -> datetime:
     if clock and not explicit_day and departure < now.replace(second=0, microsecond=0):
         departure += timedelta(days=1)
     return departure
+
+
+def departure_is_night(trip: str, departure: datetime) -> bool:
+    point = next(iter(trip_points(trip)), _ALIASES["seattle"])
+    latitude, longitude = map(float, point.coords.split(","))
+    local = departure.astimezone(PT)
+    try:
+        sunrise, sunset = daylight(Observer(latitude, longitude), date=local.date(), tzinfo=PT)
+    except (OverflowError, ValueError):
+        return False
+    return local < sunrise or local >= sunset
 
 
 _cache: dict[str, tuple[float, dict]] = {}
@@ -348,10 +361,11 @@ def check_weather(trip: str, now: datetime) -> WeatherCheck:
 
 
 DEMO_WIND_TITLE = "Sea/BI - 7:55 am sailing cancelled due to high winds"
+DEMO_DEPARTURE = datetime(2026, 12, 12, 7, 55, tzinfo=PT)
 
 
 def demo_weather(trip: str, windy: bool) -> tuple[list[WeatherPoint], list[Hazard]]:
-    fixed_time = datetime(2026, 12, 12, 7, 55, tzinfo=PT)
+    fixed_time = DEMO_DEPARTURE
     forecasts = [
         WeatherPoint(
             label=point.label, time=fixed_time.replace(minute=0), temp_f=46 + index,
