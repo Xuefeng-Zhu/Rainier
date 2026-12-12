@@ -232,7 +232,7 @@ a:hover { color: var(--accent); }
   align-items: center;
   gap: 5px 0;
 }
-.generated-route-stops:has(li:nth-child(2):last-child) { flex-wrap: nowrap; }
+.generated-route-stops:has(li:nth-child(2):last-child) { flex-wrap: wrap; }
 .generated-route-stops li { display: flex; align-items: center; min-width: 0; max-width: 100%; }
 .generated-stop {
   position: relative;
@@ -242,6 +242,9 @@ a:hover { color: var(--accent); }
   border-radius: 6px;
   background: #101c29ac;
   font-weight: 700;
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
 }
 .generated-stop::before {
   position: absolute;
