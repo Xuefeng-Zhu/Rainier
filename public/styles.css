@@ -132,11 +132,6 @@ strong, b { font-weight: 600; }
   --flap-angle: 88deg;
   --flap-stagger: 1;
 }
-.departure-board h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
 .departure-board li {
   display: flex;
   flex-wrap: wrap;
@@ -293,8 +288,7 @@ strong, b { font-weight: 600; }
 }
 .journey-actions button:hover, .secondary:hover { border-color: var(--accent); }
 
-.plan-b { margin-top: 12px; }
-#plan-b-route { margin-top: 6px; color: var(--ink); font-size: clamp(1.2rem, 3.4vw, 1.55rem); }
+#plan-b-route { margin-top: 6px; color: var(--ink); font-size: clamp(1.2rem, 3.4vw, 1.55rem); font-weight: 600; }
 #plan-b-why { margin-top: 5px; color: var(--muted); font-size: .94rem; }
 #plan-b-leave-by { margin-top: 9px; white-space: normal; }
 #plan-b-steps { padding-left: 1.35em; list-style: decimal; }
@@ -832,7 +826,6 @@ details[open] > summary > .chevron { transform: rotate(180deg); }
 
 .trip-form { padding: 15px; }
 #results, .feedback { margin-top: 14px; }
-.stats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 number-ticker { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ticker-display { display: inline-grid; }
 .ticker-display > span, .ticker-display::after { grid-area: 1 / 1; }
@@ -1239,9 +1232,8 @@ number-ticker { font-variant-numeric: tabular-nums; white-space: nowrap; }
 #best-time { margin-top: 9px; color: var(--route-light); font-size: .86rem; }
 #best-time strong { margin-inline-start: 5px; }
 #what-if-note { margin-top: 3px; color: var(--muted); font-size: .8rem; }
-.plan-b { position: relative; transition: border-color .25s ease, box-shadow .25s ease; }
-.plan-b[data-recommended] { border-color: var(--warn); box-shadow: inset 3px 0 var(--warn), 0 9px 24px #0005; }
-#plan-b-recommended { position: absolute; top: 12px; right: 13px; }
+.plan-b { transition: border-color .25s ease, box-shadow .25s ease; }
+.plan-b[data-recommended] { border-color: var(--warn); box-shadow: inset 3px 0 var(--warn); }
 .departure-status[data-recommended] { --marker: var(--warn); }
 .departure-status { transition: color .25s ease, background-color .25s ease; }
 .departure-status[data-flipping] { animation: status-flap .24s var(--ease-out) both; }

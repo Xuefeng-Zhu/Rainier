@@ -230,22 +230,57 @@
 
         <div id="results" hidden>
           <section class="verdict-card frosted" aria-labelledby="verdict">
-            <p id="trip-copy" class="trip-copy card-label"></p>
-            <div class="verdict-heading">
-              <h2 id="verdict" tabindex="-1"></h2>
-              <svg id="status-ring" viewBox="0 0 40 40" aria-hidden="true" hidden>
-                <circle cx="20" cy="20" r="16" />
-                <circle cx="20" cy="20" r="16" pathLength="100" />
-              </svg>
-            </div>
+            <header class="result-card-header">
+              <p id="trip-copy" class="trip-copy card-label"></p>
+              <div class="verdict-heading">
+                <h2 id="verdict" tabindex="-1"></h2>
+                <svg id="status-ring" viewBox="0 0 40 40" aria-hidden="true" hidden>
+                  <circle cx="20" cy="20" r="16" />
+                  <circle cx="20" cy="20" r="16" pathLength="100" />
+                </svg>
+              </div>
+            </header>
             <p id="headline" class="crossing-headline"></p>
+            <ul id="hero-stats" aria-label="Trip conditions" hidden></ul>
           </section>
-          <ul id="hero-stats" class="stats frosted" aria-label="Trip conditions" hidden></ul>
+
+          <section class="updates frosted" aria-labelledby="updates-title">
+            <header class="result-card-header">
+              <p class="card-label">Disruptions</p>
+              <h2 id="updates-title">Affects your trip</h2>
+            </header>
+            <ul id="updates-list" class="alert-list"></ul>
+            <details id="elsewhere" class="disclosure-panel" hidden>
+              <summary>
+                <span class="summary-label">
+                  <svg class="icon" aria-hidden="true"><use href="#icon-trace"></use></svg>
+                  <span id="elsewhere-title">Elsewhere in the region</span>
+                </span>
+                <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+              </summary>
+              <ul id="elsewhere-list" class="alert-list quiet"></ul>
+            </details>
+          </section>
 
           <section id="trip-brief" class="journey frosted" aria-labelledby="journey-title">
             <span class="border-beam" aria-hidden="true"></span>
-            <h2 id="journey-title" class="card-label">What to do</h2>
+            <header class="result-card-header">
+              <p class="card-label">Guidance</p>
+              <h2 id="journey-title">What to do</h2>
+            </header>
             <ul id="advice" class="advice"></ul>
+            <section id="plan-b" class="plan-b" aria-labelledby="plan-b-title" hidden>
+              <div class="plan-b-heading">
+                <h3 id="plan-b-title" class="card-label">Plan B</h3>
+                <span id="plan-b-recommended" class="badge tone-warn" hidden>Recommended</span>
+              </div>
+              <p id="plan-b-route" class="crossing-headline"></p>
+              <p id="plan-b-why"></p>
+              <p id="plan-b-leave-by" class="badge tone-warn" hidden></p>
+              <ol id="plan-b-steps" class="advice"></ol>
+              <ul id="plan-b-sources" aria-label="Plan B sources" hidden></ul>
+            </section>
+
             <div class="journey-actions">
               <a href="#trip" id="edit-trip">Edit trip</a>
               <button id="recheck" type="button">Recheck</button>
@@ -254,21 +289,43 @@
             <p id="share-status" class="sr-only" role="status"></p>
           </section>
 
-          <section class="updates frosted" aria-labelledby="updates-title">
-            <h2 id="updates-title" class="card-label">Disruptions</h2>
-            <p id="monitor" class="monitor" hidden></p>
-            <p id="source-gaps" class="monitor" hidden></p>
-            <ul id="updates-list" class="alert-list"></ul>
-            <details id="elsewhere" class="disclosure-panel" hidden>
-              <summary>
-                <span class="summary-label">
-                  <svg class="icon" aria-hidden="true"><use href="#icon-trace"></use></svg>
-                  <span id="elsewhere-title">Elsewhere on the system</span>
-                </span>
-                <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
-              </summary>
-              <ul id="elsewhere-list" class="alert-list quiet"></ul>
-            </details>
+          <section id="departure-board" class="departure-board frosted" aria-labelledby="departure-title" hidden>
+            <header class="result-card-header">
+              <p class="card-label">Service status</p>
+              <h2 id="departure-title">Departure board</h2>
+            </header>
+            <ul id="departure-rows" role="list"></ul>
+          </section>
+
+          <details id="brief-details" class="brief-details frosted">
+            <summary class="card-label">
+              More
+              <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+            </summary>
+            <section id="what-if" class="what-if frosted" aria-labelledby="what-if-title" hidden>
+              <div class="what-if-heading">
+                <h2 id="what-if-title" class="card-label"><label for="departure-offset">What if you leave at</label></h2>
+                <span id="verdict-chip" class="badge"></span>
+              </div>
+              <output id="departure-time" for="departure-offset" aria-live="off"></output>
+              <div class="departure-slider">
+                <input id="departure-offset" type="range" min="-120" max="240" step="15" value="0"
+                       aria-describedby="best-time what-if-note">
+                <span id="best-marker" aria-hidden="true"></span>
+              </div>
+              <div class="departure-offsets mono" aria-hidden="true"><span>−2 hr</span><span>+4 hr</span></div>
+              <p id="best-time"><span aria-hidden="true">◆</span> Best time to leave <strong id="best-departure"></strong></p>
+              <p id="what-if-note">Estimate from this trip check. Confirm schedules before leaving.</p>
+            </section>
+
+            <section id="deep-dive" class="deep-dive frosted" aria-labelledby="deep-dive-title">
+              <h2 id="deep-dive-title" class="card-label">Deep dive</h2>
+              <button id="deep-dive-button" class="secondary" type="button">Run Tavily Research</button>
+              <p id="deep-dive-status" role="status"></p>
+              <ul id="deep-dive-findings" class="deep-dive-findings" aria-label="Deep dive findings" hidden></ul>
+              <div id="deep-dive-report" hidden></div>
+            </section>
+
             <details id="sources" class="disclosure-panel" hidden>
               <summary>
                 <span class="summary-label">
@@ -277,54 +334,9 @@
                 </span>
                 <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
               </summary>
+              <p id="source-gaps" class="monitor" hidden></p>
               <ul id="source-list" class="source-list"></ul>
             </details>
-          </section>
-
-          <section id="departure-board" class="departure-board" aria-labelledby="departure-title" hidden>
-            <h2 id="departure-title" class="card-label"><svg class="icon" aria-hidden="true"><use href="#icon-ferry"></use></svg> Departure board</h2>
-            <ul id="departure-rows" role="list"></ul>
-          </section>
-
-          <section id="plan-b" class="journey plan-b frosted" aria-labelledby="plan-b-title" hidden>
-            <h2 id="plan-b-title" class="card-label">Plan B</h2>
-            <span id="plan-b-recommended" class="badge tone-warn" hidden>Recommended</span>
-            <h3 id="plan-b-route" class="crossing-headline"></h3>
-            <p id="plan-b-why"></p>
-            <p id="plan-b-leave-by" class="badge tone-warn" hidden></p>
-            <ol id="plan-b-steps" class="advice"></ol>
-            <ul id="plan-b-sources" aria-label="Plan B sources" hidden></ul>
-          </section>
-
-          <section id="what-if" class="what-if frosted" aria-labelledby="what-if-title" hidden>
-            <div class="what-if-heading">
-              <h2 id="what-if-title" class="card-label"><label for="departure-offset">What if you leave at</label></h2>
-              <span id="verdict-chip" class="badge"></span>
-            </div>
-            <output id="departure-time" for="departure-offset" aria-live="off"></output>
-            <div class="departure-slider">
-              <input id="departure-offset" type="range" min="-120" max="240" step="15" value="0"
-                     aria-describedby="best-time what-if-note">
-              <span id="best-marker" aria-hidden="true"></span>
-            </div>
-            <div class="departure-offsets mono" aria-hidden="true"><span>−2 hr</span><span>+4 hr</span></div>
-            <p id="best-time"><span aria-hidden="true">◆</span> Best time to leave <strong id="best-departure"></strong></p>
-            <p id="what-if-note">Estimate from this trip check. Confirm schedules before leaving.</p>
-          </section>
-
-          <section id="deep-dive" class="deep-dive frosted" aria-labelledby="deep-dive-title">
-            <h2 id="deep-dive-title" class="card-label">Deep dive</h2>
-            <button id="deep-dive-button" class="secondary" type="button">Run Tavily Research</button>
-            <p id="deep-dive-status" role="status"></p>
-            <ul id="deep-dive-findings" class="deep-dive-findings" aria-label="Deep dive findings" hidden></ul>
-            <div id="deep-dive-report" hidden></div>
-          </section>
-
-          <details id="brief-details" class="brief-details frosted">
-            <summary class="card-label">
-              Brief details
-              <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
-            </summary>
             <details id="generative-view" class="generative-view frosted">
               <summary>
                 <span class="summary-label">
@@ -356,6 +368,7 @@
                 </span>
                 <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
               </summary>
+              <p id="monitor" class="monitor" hidden></p>
               <ol id="trace-steps" class="timeline"></ol>
               <ul id="monitor-sources" class="source-list" aria-label="Monitor source changes" hidden></ul>
             </details>

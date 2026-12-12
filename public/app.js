@@ -276,7 +276,7 @@ function alertRow(tag, title, details, iconName) {
 
 function renderUpdates(brief, sources, entries) {
   const sourceNames = new Map(sources.map((source) => [source.id, source.name]));
-  const onRoute = ({ item, tag }) => item.affects_user || tag === "NEW";
+  const onRoute = ({ item }) => item.affects_user || item.on_route === true;
   const buildRow = ({ item, tag }, compact) => {
     const details = element("div", "alert-meta");
     const source = element("p");
@@ -298,8 +298,7 @@ function renderUpdates(brief, sources, entries) {
   const elsewhere = others.map((entry) => buildRow(entry, true));
   $("elsewhere-list").replaceChildren(...elsewhere);
   $("elsewhere").hidden = !others.length;
-  const otherLabel = others.some(({ item }) => item.on_route) ? "Other advisories" : "Elsewhere on the system";
-  $("elsewhere-title").textContent = `${otherLabel} (${others.length})`;
+  $("elsewhere-title").textContent = `Elsewhere in the region (${others.length})`;
 
   const clear = brief.status === "clear" || brief.status === "ok";
   if (clear && !entries.some(({ item, tag }) => item.affects_user && tag !== "RESOLVED")) {
@@ -312,10 +311,6 @@ function renderUpdates(brief, sources, entries) {
       : "No disruptions to display from this check."));
   }
   $("updates-list").replaceChildren(...rows);
-
-  const gaps = sources.filter((source) => !source.ok).length;
-  $("source-gaps").textContent = `${gaps} ${gaps === 1 ? "source was" : "sources were"} unavailable.`;
-  $("source-gaps").hidden = !gaps;
 }
 
 function renderTripStats(brief, entries, liveDeparture) {
@@ -346,6 +341,9 @@ function renderSources(sources, changed) {
   const targets = new Map();
   const disclosure = $("sources");
   disclosure.hidden = !sources.length;
+  const gaps = sources.filter((source) => !source.ok).length;
+  $("source-gaps").textContent = `${gaps} ${gaps === 1 ? "source was" : "sources were"} unavailable.`;
+  $("source-gaps").hidden = !gaps;
   $("source-list").replaceChildren(...sources.map((source) => {
     const row = element("li");
     const label = source.url ? sourceLink(source.url, source.name) : element("span", "", source.name);
@@ -377,7 +375,7 @@ function renderSources(sources, changed) {
 function renderTrace({ trace: steps = [], tavily_capabilities: capabilities = [], monitor, demo_mode: demo }) {
   const trace = $("trace");
   const monitorSources = monitor?.sources ?? [];
-  trace.hidden = !steps.length && !capabilities.length && !monitorSources.length;
+  trace.hidden = !steps.length && !capabilities.length && !monitor;
   trace.open = false;
   $("trace-capabilities").replaceChildren();
   for (const name of capabilities) addTavilyBadge($("trace-capabilities"), name, demo);

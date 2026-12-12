@@ -48,15 +48,17 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
             }],
             "disruptions": [
                 {
-                    "where": place, "title": title, "affects_user": True,
+                    "where": place, "title": title, "affects_user": affects_user, "on_route": on_route,
                     "mode": "ferry", "severity": "major",
                     "source_id": "wsf", "source_url": "https://wsdot.wa.gov",
                 }
-                for place, title in [
-                    ("Bainbridge", "Sailing canceled"),
-                    ("Seattle", "Sailing running late"),
-                    ("Seattle", "Service advisory"),
-                    ("Southworth", "Service resumed"),
+                for place, title, affects_user, on_route in [
+                    ("Bainbridge", "Sailing canceled", True, True),
+                    ("Seattle", "Sailing running late", True, True),
+                    ("Seattle", "Service advisory", True, True),
+                    ("Southworth", "Service resumed", True, True),
+                    ("Bainbridge", "Evening maintenance", False, True),
+                    ("Vashon", "Terminal advisory", False, False),
                 ]
             ],
             "plan_b": {
@@ -122,7 +124,25 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
         playwright.expect(board).to_be_visible()
         playwright.expect(page.locator("#verdict")).to_have_text("WAIT")
         playwright.expect(page.locator("#headline")).to_have_text("Review your trip")
-        playwright.expect(page.locator(".stat-label")).to_have_text(["Ferries", "Transit", "Bridges & roads", "Weather"])
+        cards = page.locator("#results > section")
+        playwright.expect(cards.locator("header h2")).to_have_text(
+            ["WAIT", "Affects your trip", "What to do", "Departure board"]
+        )
+        assert page.locator("#results").evaluate("el => getComputedStyle(el).rowGap") == "16px"
+        stats = page.locator(".verdict-card > #hero-stats")
+        playwright.expect(stats.locator(".stat-label")).to_have_text(
+            ["Ferries", "Transit", "Bridges & roads", "Weather"]
+        )
+        assert len(stats.evaluate("el => getComputedStyle(el).gridTemplateColumns").split()) == 2
+        playwright.expect(page.locator("#updates-list")).to_contain_text("Evening maintenance")
+        playwright.expect(page.locator("#updates-list")).not_to_contain_text("Terminal advisory")
+        playwright.expect(page.locator("#elsewhere-title")).to_have_text("Elsewhere in the region (1)")
+        playwright.expect(page.locator("#elsewhere")).to_have_js_property("open", False)
+        playwright.expect(page.locator("#trip-brief #plan-b")).to_be_visible()
+        playwright.expect(page.locator("#brief-details")).to_have_js_property("open", False)
+        assert page.locator("#brief-details > :not(summary)").evaluate_all(
+            "nodes => nodes.map(node => node.id)"
+        ) == ["what-if", "deep-dive", "sources", "generative-view", "trace"]
         playwright.expect(body).to_have_attribute("data-weather", "rain")
         rain = page.locator('.weather-sky[data-scene="rain"]')
         page.wait_for_function("""() => {
@@ -163,6 +183,7 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
         playwright.expect(progress_bar).to_have_js_property("value", 0)
         pending.pop().fulfill(json=response)
         playwright.expect(board.locator(".departure-status")).to_have_text(["ON TIME"])
+        playwright.expect(page.locator("#plan-b")).to_be_hidden()
         playwright.expect(body).to_have_attribute("data-weather", "wind")
         playwright.expect(body).to_have_attribute("data-weather-night", "")
         playwright.expect(rain).to_have_count(0)
@@ -294,6 +315,10 @@ def test_mobile_what_if_sound_and_share(webkit):
         "sources": [], "changed": [], "snapshot": {}, "first_check": True,
     }
     page.route(f"{ORIGIN}/api/radar", lambda route: route.fulfill(json=response))
+    page.route(f"{ORIGIN}/api/deep-dive", lambda route: route.fulfill(json={
+        "bullets": [{"text": "Confirm the revised schedule.", "citations": [1]}],
+        "sources": [{"number": 1, "title": "WSF", "url": "https://wsdot.wa.gov"}],
+    }))
 
     try:
         page.goto(ORIGIN)
@@ -302,6 +327,16 @@ def test_mobile_what_if_sound_and_share(webkit):
         page.locator("#trip").fill("Bainbridge to Seattle, 7:55 am")
         page.locator("#submit").click()
         playwright.expect(page.locator("#verdict-chip")).to_have_text("Disrupted")
+        slider = page.locator("#departure-offset")
+        research_button = page.locator("#deep-dive-button")
+        playwright.expect(slider).to_be_hidden()
+        playwright.expect(research_button).to_be_hidden()
+        cards = page.locator("#results > section")
+        positions = cards.evaluate_all("nodes => nodes.map(el => [el.offsetTop, el.offsetHeight])")
+        page.locator("#brief-details > summary").click()
+        playwright.expect(slider).to_be_visible()
+        playwright.expect(research_button).to_be_visible()
+        assert cards.evaluate_all("nodes => nodes.map(el => [el.offsetTop, el.offsetHeight])") == positions
         playwright.expect(page.locator("body")).to_have_attribute("data-weather", "wind")
         playwright.expect(page.locator("body")).to_have_attribute("data-weather-night", "")
         playwright.expect(page.locator("#status-ring")).to_be_visible()
@@ -313,7 +348,6 @@ def test_mobile_what_if_sound_and_share(webkit):
         assert "8:40 AM" in page.locator("#best-departure").inner_text()
         playwright.expect(page.locator("#best-marker")).to_be_visible()
 
-        slider = page.locator("#departure-offset")
         assert [slider.get_attribute(key) for key in ("min", "max", "step")] == ["-120", "240", "15"]
         slider.press("ArrowRight")
         playwright.expect(page.locator("#verdict-chip")).to_have_text("Watch")
@@ -335,6 +369,10 @@ def test_mobile_what_if_sound_and_share(webkit):
         assert "8:40 AM" in slider.get_attribute("aria-valuetext")
         assert page.evaluate("document.documentElement.scrollWidth") == 390
         assert [url for url in requests if "/api/" in url] == [f"{ORIGIN}/api/health", f"{ORIGIN}/api/radar"]
+        research_button.click()
+        playwright.expect(page.locator("#deep-dive-status")).to_have_text("Deep dive complete.")
+        playwright.expect(page.locator("#deep-dive-findings")).to_contain_text("Confirm the revised schedule.")
+        playwright.expect(page.locator("#deep-dive-findings a")).to_have_attribute("href", "https://wsdot.wa.gov/")
 
         page.locator("#share-brief").click()
         page.wait_for_function("effects.shares.length === 1")

@@ -151,10 +151,13 @@ export function createSignalTrace(element, safeUrl) {
 
   function flyToSources(transfers, targets) {
     const summary = document.querySelector("#sources summary");
+    const more = summary.closest("#brief-details");
     for (const { id, source, rect, left } of transfers) {
       const target = targets.get(id)?.get(source.url);
       if (!target) continue;
-      const end = summary.parentElement.open ? target.getBoundingClientRect() : summary.getBoundingClientRect();
+      const destination = !more.open ? more.querySelector("summary")
+        : summary.parentElement.open ? target : summary;
+      const end = destination.getBoundingClientRect();
       const card = source.card.cloneNode(true);
       card.classList.add("signal-transfer");
       card.setAttribute("aria-hidden", "true");
