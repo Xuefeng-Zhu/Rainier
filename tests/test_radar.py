@@ -761,6 +761,72 @@ def test_brief_ui_rejects_invalid_follow_ups(monkeypatch, action):
         assert client.post("/api/brief-ui", json=result).status_code == 422
 
 
+def layout_events(response):
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = [json.loads(line.removeprefix("data: ")) for line in response.iter_lines() if line]
+    assert events.pop() == {"done": True}
+    return [event["text"] for event in events]
+
+
+def test_brief_ui_recheck_streams_only_the_changed_assignments(monkeypatch):
+    monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+    brief = core.Brief.model_validate({**CLAUDE_BRIEF, "plan_b": PLAN_B})
+    program = "".join(fake_document(brief, TRIP)).replace('$pane = "map"', '$pane = "sources"')
+    program = program.replace("reply = FollowUpResult([])", 'reply = FollowUpResult([lead, support])')
+    program += 'lead = Detail("route")\nsupport = Detail("directions")\n'
+    new_brief = brief.model_copy(update={"status": "clear", "plan_b": None, "disruptions": []})
+    with TestClient(app) as client:
+        lines = layout_events(client.post("/api/brief-ui/patch", json={
+            "brief": new_brief.model_dump(mode="json"), "trip": TRIP, "program": program,
+        }))
+    assert lines == [
+        "root = Card([map, status, sources], [later, coverage], $pane, $offset, reply)\n",
+        'map = SoundMap(["Bainbridge", "downtown Seattle"], ["ferry"], [], $route)\n',
+        "reply = FollowUpResult([])\n",
+    ]
+
+
+@pytest.mark.parametrize(("instruction", "expected"), [
+    ("Leave 15 minutes later", ["$offset = 15\n"]),
+    ("Leave 2 hours earlier", ["$offset = -120\n"]),
+    ("Switch to Plan B", ['$route = "plan"\n']),
+    ("Focus on the ferry", []),
+    ("Show sources", ['$pane = "sources"\n']),
+    ("Hide the timeline", [
+        "root = Card([map, status, alternate, impact, advice, sources], [plan, later, explain, coverage], $pane, $offset, reply)\n",
+    ]),
+    ("I'm biking instead", ['RECHECK: "Bainbridge → downtown Seattle 7:55am by bike"\n']),
+    ("Leave 5 hours later", ['RECHECK: "Bainbridge → downtown Seattle ferry, 2026-11-14 12:55 PM"\n']),
+])
+def test_brief_ui_dashboard_edit_streams_patch_or_recheck(monkeypatch, instruction, expected):
+    monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+    brief = core.Brief.model_validate({**CLAUDE_BRIEF, "plan_b": PLAN_B})
+    with TestClient(app) as client:
+        lines = layout_events(client.post("/api/brief-ui/edit", json={
+            "brief": brief.model_dump(mode="json"), "trip": TRIP, "program": "".join(fake_document(brief, TRIP)),
+            "request": instruction, "departure": "2026-11-14T07:55:00-08:00",
+        }))
+    assert lines == expected
+
+
+@pytest.mark.parametrize("path", ["patch", "edit"])
+def test_brief_ui_patch_routes_validate_input_and_use_shared_rate_limit(monkeypatch, path):
+    monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+    monkeypatch.delenv("RATE_LIMIT_DISABLED")
+    monkeypatch.setattr("api.index.RATE_LIMITS", ((60, 2),))
+    with TestClient(app, client=(f"{path}-test", 50000)) as client:
+        url = f"/api/brief-ui/{path}"
+        payload = {"brief": CLAUDE_BRIEF, "trip": TRIP, "program": "x" * 16001}
+        if path == "edit":
+            payload["request"] = "Show sources"
+        for _ in range(2):
+            assert client.post(url, json=payload).status_code == 422
+        limited = client.post(url, json=payload)
+        assert limited.status_code == 429
+        assert limited.headers["Retry-After"] == "60"
+
+
 def test_offline_demo_streams_weather_and_hazards(monkeypatch):
     monkeypatch.setenv("RADAR_FAKE_LLM", "1")
     now = core.DEMO_DEPARTURE.replace(hour=6)

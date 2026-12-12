@@ -356,6 +356,7 @@
             <header class="result-card-header">
               <p class="card-label">Departure comparison</p>
               <h2 id="explore-route-title" tabindex="-1">Explore your route</h2>
+              <span id="dashboard-update" class="badge tone-info" hidden></span>
             </header>
             <section id="what-if" class="what-if" aria-labelledby="what-if-title" hidden>
               <div class="what-if-heading">
@@ -379,9 +380,28 @@
                   <p id="map-departure" class="mono" hidden></p>
                 </header>
                 <p id="map-context" hidden>The map and its follow-ups use the original trip check.</p>
+                <form id="dashboard-edit" class="dashboard-edit" hidden>
+                  <fieldset>
+                    <div class="dashboard-edit-row">
+                      <label for="dashboard-request" class="sr-only">Tell the dashboard</label>
+                      <input id="dashboard-request" type="text" maxlength="500" required
+                             placeholder="Tell the dashboard… e.g. leave 30 min later, switch to Plan B, focus on the ferry, I'm biking instead">
+                      <button type="submit">Apply</button>
+                    </div>
+                    <div class="dashboard-suggestions" role="group" aria-label="Suggested edits">
+                      <button type="button" data-edit="Leave 30 min later">Leave 30 min later</button>
+                      <button type="button" data-edit="Switch to Plan B">Switch to Plan B</button>
+                      <button type="button" data-edit="Focus on the ferry">Focus on the ferry</button>
+                    </div>
+                  </fieldset>
+                </form>
                 <p id="generative-status" hidden></p>
                 <p id="generative-announcement" class="sr-only" role="status"></p>
                 <button id="generative-retry" class="secondary" type="button" hidden>Retry map</button>
+                <details id="dashboard-patch" hidden>
+                  <summary>Patch</summary>
+                  <pre></pre>
+                </details>
                 <div id="generative-content"></div>
                 <details id="generative-program" hidden>
                   <summary>How this was built</summary>

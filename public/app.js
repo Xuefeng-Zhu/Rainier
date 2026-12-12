@@ -26,6 +26,11 @@ const loading = $("loading");
 const ferryProgress = createFerryProgress($("sailing-ferry"));
 const generativeProgram = $("generative-program");
 const generativeAnnouncement = $("generative-announcement");
+const dashboardEdit = $("dashboard-edit");
+const dashboardRequest = $("dashboard-request");
+const dashboardUpdate = $("dashboard-update");
+const dashboardPatch = $("dashboard-patch");
+const patchCode = dashboardPatch.querySelector("pre");
 const showTripWeather = createWeatherScene($("weather-scene"));
 const signals = createSignalTrace(element, safeUrl);
 const departureOffset = $("departure-offset");
@@ -76,6 +81,7 @@ let checking = false;
 let receivedBrief = false;
 let latestResult = null;
 let generativeRequest = null;
+let dashboard = null;
 let deepDiveRequest = null;
 let deepDiveResume = null;
 let departureScenarios;
@@ -132,6 +138,13 @@ function rateLimitMessage(response) {
 function resetGenerativeView() {
   generativeRequest?.abort();
   generativeRequest = null;
+  dashboard = null;
+  dashboardEdit.hidden = true;
+  dashboardEdit.reset();
+  dashboardUpdate.hidden = true;
+  dashboardPatch.hidden = true;
+  dashboardPatch.open = false;
+  patchCode.textContent = "";
   generativeContent.replaceChildren();
   generativeStatus.hidden = true;
   generativeAnnouncement.textContent = "";
@@ -143,20 +156,51 @@ function resetGenerativeView() {
   generativeView.removeAttribute("data-composing");
 }
 
-async function generateBrief() {
-  if (!latestResult || generativeRequest) return;
+function checkedCitations(result) {
+  const urls = [
+    ...result.sources.map(({ url }) => url).filter(Boolean),
+    ...result.brief.disruptions.map(({ source_url }) => source_url),
+    ...(result.brief.weather ?? []).map(({ source_url }) => source_url),
+    ...(result.brief.hazards ?? []).map(({ source_url }) => source_url),
+    ...(result.brief.events ?? []).map(({ source_url }) => source_url),
+    ...(result.brief.plan_b?.citations ?? []),
+  ];
+  return new Map(urls.map((url) => [url, safeUrl(url)]));
+}
+
+async function generateBrief(morph = false) {
+  if (!latestResult) return;
   const result = latestResult;
+  const citations = checkedCitations(result);
+  if (morph && dashboard) {
+    try {
+      await dashboard.recheck(result, citations);
+      return;
+    } catch {
+      resetGenerativeView();
+      generativeView.dataset.state = "error";
+      generativeStatus.hidden = false;
+      generativeStatus.textContent = "The trip map couldn’t refresh. Try Retry map.";
+      generativeAnnouncement.textContent = generativeStatus.textContent;
+      generativeRetry.hidden = false;
+      return;
+    }
+  }
+  if (generativeRequest) return;
   const request = new AbortController();
   generativeRequest = request;
   generativeRetry.hidden = true;
   const author = result.demo_mode ? "Demo layout" : "Claude";
+  const editFields = dashboardEdit.querySelector("fieldset");
   const start = (message) => {
+    editFields.disabled = true;
     generativeView.dataset.state = "loading";
     generativeStatus.textContent = message;
     generativeStatus.hidden = false;
     generativeAnnouncement.textContent = message;
   };
   const unavailable = (error, message) => {
+    editFields.disabled = false;
     generativeView.dataset.state = "error";
     const response = error?.cause;
     generativeStatus.textContent = response?.status === 429
@@ -177,19 +221,46 @@ async function generateBrief() {
 
   try {
     const { renderBriefUI } = await import("/brief-ui.js");
-    const urls = [
-      ...result.sources.map(({ url }) => url).filter(Boolean),
-      ...result.brief.disruptions.map(({ source_url }) => source_url),
-      ...(result.brief.weather ?? []).map(({ source_url }) => source_url),
-      ...(result.brief.hazards ?? []).map(({ source_url }) => source_url),
-      ...(result.brief.events ?? []).map(({ source_url }) => source_url),
-      ...(result.brief.plan_b?.citations ?? []),
-    ];
-    const citations = new Map(urls.map((url) => [url, safeUrl(url)]));
-    await renderBriefUI(generativeContent, result, citations, request.signal, {
+    const instance = await renderBriefUI(generativeContent, result, citations, request.signal, {
       onFailure: fallback,
       onFollowUpStart: () => start(`${author} · Updating your brief…`),
       onFollowUpError: (error) => unavailable(error, "Couldn’t update this brief. Try the action again."),
+      onPatchStart: (editing) => {
+        start(editing ? "Applying your dashboard edit…" : "Refreshing the trip map…");
+        dashboardUpdate.hidden = true;
+        dashboardPatch.hidden = false;
+        dashboardPatch.open = true;
+        patchCode.textContent = "";
+      },
+      onPatchText: (text) => { patchCode.textContent = text.trimEnd(); },
+      onPatchFallback: () => {
+        dashboardPatch.hidden = true;
+        start(`${author} · Rebuilding your brief…`);
+      },
+      onPatchComplete: (count, offset, editing) => {
+        if (offset !== undefined && departureScenarios.scenarios.has(offset)) {
+          departureOffset.value = offset;
+          showDeparture(offset, true);
+          updateMapDeparture(currentScenario.time, offset);
+        }
+        if (count === undefined) return;
+        const caption = `Updated by Claude · ${count} statement${count === 1 ? "" : "s"}`;
+        dashboardUpdate.textContent = caption;
+        dashboardUpdate.title = latestResult.demo_mode ? "Simulated Claude update" : "";
+        dashboardUpdate.hidden = editing && count === 0;
+        if (count === 0) patchCode.textContent = editing ? "No dashboard changes." : "No layout statements changed.";
+        generativeAnnouncement.textContent = editing && count === 0 ? patchCode.textContent : caption;
+        if (editing && count > 0) dashboardRequest.value = "";
+      },
+      onPatchError: (error) => {
+        dashboardPatch.hidden = true;
+        unavailable(error, "Couldn’t apply that edit. Try rephrasing it.");
+      },
+      onRecheck: (trip) => {
+        dashboardRequest.value = "";
+        tripInput.value = trip;
+        checkTrip(trip, false, true);
+      },
       onProgress: ({ count, component }) => {
         generativeStatus.textContent = [author, `${count} statement${count === 1 ? "" : "s"}`, component]
           .filter(Boolean).join(" · ");
@@ -202,11 +273,29 @@ async function generateBrief() {
         generativeView.removeAttribute("data-composing");
         generativeStatus.hidden = true;
         generativeAnnouncement.textContent = "Generated brief ready.";
+        editFields.disabled = false;
       },
     });
+    if (generativeRequest === request) {
+      dashboard = instance;
+      dashboardEdit.hidden = false;
+    }
   } catch (error) {
     fallback(error);
   }
+}
+
+dashboardEdit.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const request = dashboardRequest.value.trim();
+  if (request && !checking) dashboard?.edit(request);
+});
+
+for (const suggestion of dashboardEdit.querySelectorAll("[data-edit]")) {
+  suggestion.addEventListener("click", () => {
+    dashboardRequest.value = suggestion.dataset.edit;
+    dashboardEdit.requestSubmit();
+  });
 }
 
 generativeRetry.addEventListener("click", () => {
@@ -608,7 +697,7 @@ function updateMapDeparture(time, offset) {
   $("map-context").hidden = !offset;
 }
 
-function renderBrief(result, trip) {
+function renderBrief(result, trip, previousOffset) {
   const { brief, checked_at: checkedAt, demo_mode: demoMode } = result;
   const [time, date] = checkedAt.split(", ");
   const changedSources = new Set(result.changed);
@@ -642,15 +731,16 @@ function renderBrief(result, trip) {
   latestResult = { ...result, trip };
   departureScenarios = createDepartureScenarios(brief, checkedEntries);
   const { scenarios, best } = departureScenarios;
-  departureOffset.value = 0;
+  const offset = scenarios.has(previousOffset) ? previousOffset : 0;
+  departureOffset.value = offset;
   $("elsewhere").open = false;
   $("share-status").textContent = "";
   if (scenarios.size > 1) {
     $("best-departure").textContent = departureLabel(scenarios.get(best).time);
     $("best-marker").style.setProperty("--best-position", (best - firstOffset) / (lastOffset - firstOffset));
   }
-  showDeparture(0);
-  updateMapDeparture(currentScenario.time, 0);
+  showDeparture(offset);
+  updateMapDeparture(currentScenario.time, offset);
   if (!result.demo_sample) {
     previousTrip = trip;
     previousDisruptions = new Set(checkedEntries.map(({ item }) => disruptionKey(item)));
@@ -661,13 +751,15 @@ function renderBrief(result, trip) {
   return targets;
 }
 
-async function checkTrip(trip, sample = false) {
+async function checkTrip(trip, sample = false, morph = trip === latestResult?.trip && sample === lastRequestedSample) {
   if (checking || !trip) return;
 
   checking = true;
+  const previousOffset = morph && trip === latestResult?.trip ? Number(departureOffset.value) : 0;
   latestResult = null;
   resetDeepDive();
-  resetGenerativeView();
+  if (dashboard) dashboard.pause();
+  else resetGenerativeView();
   sourcesDisclosure.open = false;
   $("deep-dive").open = false;
   lastRequestedTrip = trip;
@@ -708,13 +800,15 @@ async function checkTrip(trip, sample = false) {
     loading.classList.add("checking-complete");
     await Promise.allSettled(loading.getAnimations().map((animation) => animation.finished));
     loading.hidden = true;
-    const targets = renderBrief(result, trip);
+    const targets = renderBrief(result, trip, previousOffset);
     if (!sample) saveSnapshot(result.snapshot);
     receivedBrief = true;
     verdict.focus({ preventScroll: true });
     tripOutput.scrollIntoView({ behavior: scrollBehavior() });
     signals.flyToSources(transfers, targets);
-    generateBrief();
+    const refreshDashboard = Boolean(dashboard && (morph || result.monitor?.changed_count));
+    if (!refreshDashboard && dashboard) resetGenerativeView();
+    generateBrief(refreshDashboard);
   } catch (error) {
     loading.hidden = true;
     const response = error.cause;
@@ -760,7 +854,7 @@ for (const preset of presets) {
 for (const id of ["recheck", "retry"]) {
   $(id).addEventListener("click", () => {
     tripInput.value = lastRequestedTrip;
-    checkTrip(lastRequestedTrip, lastRequestedSample);
+    checkTrip(lastRequestedTrip, lastRequestedSample, true);
   });
 }
 

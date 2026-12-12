@@ -4,7 +4,7 @@
 // to Claude and uses mergeStatements to apply edits to the mounted renderer.
 // https://www.openui.com/docs/openui-lang/interactivity
 // https://github.com/thesysdev/openui/blob/fa0fc41/packages/react-lang/src/exports.ts
-import { createContext, createElement as h, useContext, useEffect, useId, useState } from "https://esm.sh/react@19.2.9?target=es2022";
+import { createContext, createElement as h, Fragment, useContext, useEffect, useId, useState } from "https://esm.sh/react@19.2.9?target=es2022";
 import { createRoot } from "https://esm.sh/react-dom@19.2.9/client?target=es2022&deps=react@19.2.9";
 import { createLibrary, createParser, defineAction, defineComponent, mergeStatements, reactive, Renderer, useIsStreaming, useStateField, useTriggerAction } from "https://esm.sh/@openuidev/react-lang@1.3.0?target=es2022&deps=react@19.2.9,react-dom@19.2.9,zod@4.1.12,@openuidev/lang-core@1.3.0";
 import { z } from "https://esm.sh/zod@4.1.12/v4?target=es2022";
@@ -12,6 +12,7 @@ import { z } from "https://esm.sh/zod@4.1.12/v4?target=es2022";
 import { SoundMapView } from "./sound-map.js";
 import { hazardCard, weatherStrip } from "./weather.js";
 import { eventCard } from "./events.js";
+import { firstOffset, lastOffset, offsetStep } from "./what-if.js";
 import "./number-ticker.js";
 
 const verdicts = {
@@ -122,7 +123,10 @@ const detailKinds = {
   explain: ["incident", "timing"], coverage: ["official", "sources"],
 };
 const FollowUpContext = createContext(null);
+const BriefContext = createContext(null);
 const allowedOffsets = [15, 30];
+const sliderOffsets = Array.from({ length: (lastOffset - firstOffset) / offsetStep + 1 },
+  (_, index) => firstOffset + index * offsetStep);
 const tabs = [["map", "Map"], ["timeline", "Timeline"], ["sources", "Sources"]];
 const BriefAction = defineAction({
   name: "BriefAction",
@@ -141,28 +145,34 @@ function CoverageRing({ feeds, available, streaming, onClick }) {
       h("span", { className: "mono" }, "Official pages")));
 }
 
-function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_sample: sample }, citations) {
+function briefBindings({ brief, sources = [], trip = "", snapshot = {}, demo_sample: sample }, citations) {
   const [verdict, tone] = verdicts[brief.status];
   const plan = brief.status === "clear" ? null : brief.plan_b;
   const departure = tripDeparture(trip);
   const offsets = allowedOffsets.filter((minutes) => departure && departure[1] + minutes < 1440);
+  const checkedDeparture = Date.parse(brief.departure);
   const feeds = officialFeeds.map(([id, name]) => ({
     id, name, ok: sources.some((source) => source.id === id && source.ok),
   }));
   const available = feeds.filter(({ ok }) => ok).length;
   const missing = feeds.filter(({ ok }) => !ok).map(({ name }) => name);
-  const define = (name, schema, component) => defineComponent({
-    name, props: z.object(schema), description: name, component,
-  });
   const citation = (url, text, label) => {
     const href = citations.get(url);
     return href
       ? h("a", { href, target: "_blank", rel: "noopener noreferrer", "aria-label": label }, text)
       : null;
   };
-  const incidentIndexes = z.array(z.number().int().min(0).max(11)).max(6);
   const incidents = (indexes) => [...new Set(indexes)].flatMap((i) =>
     brief.disruptions[i] ? [{ ...brief.disruptions[i], index: i }] : []);
+  return { brief, sources, trip, snapshot, sample, verdict, tone, plan, departure, offsets, checkedDeparture,
+    feeds, available, missing, citation, incidents };
+}
+
+function briefLibrary() {
+  const define = (name, schema, component) => defineComponent({
+    name, props: z.object(schema), description: name, component,
+  });
+  const incidentIndexes = z.array(z.number().int().min(0).max(11)).max(6);
 
   const SoundMap = define("SoundMap", {
     stops: z.array(z.string().trim().min(1).max(100)).max(5),
@@ -170,6 +180,7 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
     indexes: incidentIndexes,
     route: reactive(z.enum(["primary", "plan"])),
   }, ({ props }) => {
+    const { trip, incidents, brief, plan, citation } = useContext(BriefContext);
     const route = useStateField("route", props.route);
     const tripText = trip.toLowerCase();
     const { stops, modes } = props;
@@ -182,6 +193,7 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
   const StatusRing = define("StatusRing", {
     pane: reactive(z.enum(["map", "timeline", "sources"])),
   }, ({ props }) => {
+    const { verdict, tone, feeds, available, missing, brief } = useContext(BriefContext);
     const pane = useStateField("pane", props.pane);
     const streaming = useIsStreaming();
     return h("section", { className: "generated-panel generated-status-ring tone-" + tone },
@@ -195,6 +207,7 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
   });
 
   const IncidentTimeline = define("IncidentTimeline", { indexes: incidentIndexes }, ({ props }) => {
+    const { incidents, departure, sample, citation } = useContext(BriefContext);
     const entries = incidents(props.indexes);
     const timed = [];
     const untimed = [];
@@ -231,6 +244,7 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
   });
 
   const ImpactChart = define("ImpactChart", { indexes: incidentIndexes }, ({ props }) => {
+    const { incidents } = useContext(BriefContext);
     const entries = incidents(props.indexes);
     if (!entries.length) return null;
     const modes = ["ferry", "bridge", "rail", "bus", "road", "weather"]
@@ -261,22 +275,37 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
             levels.filter(({ count }) => count).map(({ count, severity }) => `${count} ${severity}`).join(", "))))));
   });
 
-  const AdviceSteps = define("AdviceSteps", {}, () =>
-    panel("generated-advice", "Next steps", stepList(brief.advice)));
+  const AdviceSteps = define("AdviceSteps", {}, () => {
+    const { brief } = useContext(BriefContext);
+    return panel("generated-advice", "Next steps", stepList(brief.advice));
+  });
 
-  const WeatherStrip = define("WeatherStrip", {}, () => weatherStrip(h, brief.weather, citation, "h4"));
-  const HazardCard = define("HazardCard", {}, () => hazardCard(h, brief.hazards, citation, "h4"));
-  const EventCard = define("EventCard", {}, () => eventCard(h, brief.events, citation, "h4"));
+  const WeatherStrip = define("WeatherStrip", {}, () => {
+    const { brief, citation } = useContext(BriefContext);
+    return weatherStrip(h, brief.weather, citation, "h4");
+  });
+  const HazardCard = define("HazardCard", {}, () => {
+    const { brief, citation } = useContext(BriefContext);
+    return hazardCard(h, brief.hazards, citation, "h4");
+  });
+  const EventCard = define("EventCard", {}, () => {
+    const { brief, citation } = useContext(BriefContext);
+    return eventCard(h, brief.events, citation, "h4");
+  });
 
-  const PlanSteps = define("PlanSteps", {}, () => plan && panel("generated-plan", "Plan B",
+  const PlanSteps = define("PlanSteps", {}, () => {
+    const { plan, citation } = useContext(BriefContext);
+    return plan && panel("generated-plan", "Plan B",
     h("strong", { className: "generated-plan-route" }, label(plan.route, 150)),
     h("p", null, label(plan.why, 220)),
     plan.leave_by && chip("Leave by " + label(plan.leave_by, 70), "warn"),
     stepList(plan.steps),
     h("div", { className: "generated-links" }, [...new Set(plan.citations)].map((url, index) =>
-      h("span", { key: url }, citation(url, `Plan B source ${index + 1} ↗`))))));
+      h("span", { key: url }, citation(url, `Plan B source ${index + 1} ↗`)))));
+  });
 
   const SourceGrid = define("SourceGrid", {}, () => {
+    const { brief, sources, snapshot, plan, citation } = useContext(BriefContext);
     const feeds = sources ?? [];
     const live = feeds.filter(({ ok }) => ok).length;
     const feedUrls = new Set(feeds.map(({ url }) => url));
@@ -325,18 +354,22 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
       !feeds.length && !extra.size && h("p", { className: "generated-caption" }, "No sources in this brief."));
   });
 
-  const ActionButton = define("ActionButton", { action: BriefAction.ref }, ({ props }) => {
+  const ActionButton = define("ActionButton", { action: BriefAction.ref }, ({ props, statementId }) => {
+    const { offsets, plan, brief, pulse } = useContext(BriefContext);
+    const offset = useStateField("$offset", 30);
     const streaming = useIsStreaming();
     const trigger = useTriggerAction();
     const { kind, index } = props.action?.steps?.[0]?.params ?? {};
-    if (!Object.hasOwn(actionLabels, kind) || (kind === "departure" && !offsets.length) ||
+    if (!Object.hasOwn(actionLabels, kind) ||
+        (kind === "departure" && (!offsets.length || (offset.value !== 0 && !allowedOffsets.includes(offset.value)))) ||
         (kind === "plan" && !plan) || (kind === "explain" && !brief.disruptions[index])) return null;
-    return h("button", { type: "button", "aria-disabled": streaming,
+    return h("button", { type: "button", "aria-disabled": streaming, "data-patch-pulse": pulse(statementId),
       onClick: () => { if (!streaming) trigger(actionLabels[kind], undefined, props.action); } },
       actionLabels[kind]);
   });
 
   const Detail = define("Detail", { kind: z.enum(Object.values(detailKinds).flat()) }, ({ props }) => {
+    const { brief, plan, departure, citation, feeds, available, missing } = useContext(BriefContext);
     const action = useContext(FollowUpContext);
     if (!action || !detailKinds[action.kind].includes(props.kind)) return null;
     const incident = brief.disruptions[action.index];
@@ -379,23 +412,26 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
     children: z.array(z.union(children.map((child) => child.ref))).max(10),
     buttons: z.array(ActionButton.ref).max(4),
     pane: reactive(z.enum(["map", "timeline", "sources"])),
-    offset: reactive(z.union([z.literal(15), z.literal(30)])),
+    offset: reactive(z.number().int().min(firstOffset).max(lastOffset).multipleOf(offsetStep)),
     reply: FollowUpResult.ref,
   }, ({ props, renderNode }) => {
+    const { tone, brief, offsets, checkedDeparture, departure, pulse } = useContext(BriefContext);
     const id = useId();
     const pane = useStateField("pane", props.pane);
     const offset = useStateField("offset", props.offset);
     const streaming = useIsStreaming();
     const busy = streaming && props.pane == null;
-    const active = pane.value ?? "map";
-    const minutes = offsets.includes(offset.value) ? offset.value : offsets[0];
-    const visibleTabs = tabs.filter(([key]) => key !== "timeline" || brief.status !== "clear");
+    const choices = Number.isFinite(checkedDeparture) ? sliderOffsets : offsets;
+    const minutes = choices.includes(offset.value) ? offset.value : choices[0];
     const inPane = (node, key) => key === "sources" ? node.typeName === "SourceGrid"
       : key === "timeline" ? ["IncidentTimeline", "ImpactChart"].includes(node.typeName)
         : ["SoundMap", "PlanSteps", "AdviceSteps", "HazardCard", "WeatherStrip", "EventCard"].includes(node.typeName);
+    const visibleTabs = tabs.filter(([key]) => key !== "timeline" || props.children?.some((node) => inPane(node, key)));
+    const active = visibleTabs.some(([key]) => key === pane.value) ? pane.value : "map";
     return h("div", { className: "generated-card tone-" + tone, "data-verdict": brief.status },
       !busy && h("div", { className: "generated-controls" },
         h("div", { className: "generated-tabs", role: "tablist", "aria-label": "Trip details",
+          "data-patch-pulse": pulse("$pane"),
           onKeyDown: (event) => {
             const position = visibleTabs.findIndex(([key]) => key === active);
             const count = visibleTabs.length;
@@ -409,25 +445,30 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
         }, visibleTabs.map(([key, title]) => h("button", { key, type: "button", role: "tab",
           id: `${id}-tab-${key}`, "aria-selected": active === key, tabIndex: active === key ? 0 : -1,
           "aria-controls": `${id}-pane-${key}`, onClick: () => pane.setValue(key) }, title))),
-        offsets.length > 0 && props.offset != null && h("label", { className: "generated-offset-input" },
-          "Try a later departure", h("select", { value: minutes, disabled: streaming, onChange: (event) => offset.setValue(Number(event.target.value)) },
-            offsets.map((n) => h("option", { key: n, value: n }, `${formatClock(departure[1] + n)} (+${n} min)`)))),
+        choices.length > 0 && props.offset != null && h("label", { className: "generated-offset-input",
+          "data-patch-pulse": pulse("$offset") },
+          "Try another departure", h("select", { value: minutes, disabled: streaming, onChange: (event) => offset.setValue(Number(event.target.value)) },
+            choices.map((n) => h("option", { key: n, value: n }, `${Number.isFinite(checkedDeparture)
+              ? pacificClock.format(checkedDeparture + n * 60000) : formatClock(departure[1] + n)} (${n > 0 ? "+" : ""}${n} min)`)))),
         props.buttons?.length > 0 && h("div", { className: "generated-actions", role: "group", "aria-label": "Ask about this trip" },
-          renderNode(props.buttons))),
+          props.buttons.map((node) => h(Fragment, { key: node.statementId }, renderNode(node))))),
       props.reply && renderNode(props.reply),
       (props.children ?? []).filter((node) => node.typeName === "StatusRing").map((node) =>
-        h("div", { key: node.typeName, className: "generated-verdict-slot" }, renderNode(node))),
+        h("div", { key: node.statementId, className: "generated-verdict-slot",
+          "data-patch-pulse": pulse(node.statementId) }, renderNode(node))),
       visibleTabs.map(([key]) => h("div", { key, className: `generated-pane generated-pane-${key}`,
         role: "tabpanel", id: `${id}-pane-${key}`, "aria-labelledby": `${id}-tab-${key}`, hidden: active !== key },
         (props.children ?? []).filter((node) => inPane(node, key)).map((node) =>
-          h("div", { key: node.typeName, className: "generated-panel-slot", "data-panel": node.typeName }, renderNode(node))))));
+          h("div", { key: node.statementId, className: "generated-panel-slot", "data-panel": node.typeName,
+            "data-patch-pulse": pulse(node.statementId, node.typeName === "SoundMap" ? "$route" : null) },
+          renderNode(node))))));
   });
   return createLibrary({ root: "Card", components: [Card, ...children, ActionButton, FollowUpResult, Detail],
     actions: [BriefAction] });
 }
 
-async function* briefEvents(body, signal) {
-  const response = await fetch("/api/brief-ui", {
+async function* briefEvents(path, body, signal) {
+  const response = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -488,6 +529,20 @@ const initialRules = {
   coverage: /^ActionButton\(@BriefAction\("coverage",\s*0\)\)$/,
   reply: /^FollowUpResult\(\[\]\)$/,
 };
+const patchRules = {
+  ...initialRules,
+  "$pane": /^"(map|timeline|sources)"$/,
+  "$offset": new RegExp(`^(?:${sliderOffsets.join("|")})$`),
+  "$route": /^"(primary|plan)"$/,
+};
+const editRules = Object.fromEntries(Object.entries(patchRules).filter(([name]) => name !== "reply"));
+const committedRules = {
+  ...patchRules,
+  reply: /^FollowUpResult\(\[(?:lead,\s*support)?\]\)$/,
+  lead: /^Detail\("[a-z]+"\)$/,
+  support: /^Detail\("[a-z]+"\)$/,
+};
+const stateNames = ["$pane", "$offset", "$route"];
 
 function checkedStatements(text, rules, first) {
   const entries = new Map();
@@ -495,7 +550,7 @@ function checkedStatements(text, rules, first) {
     if (!line.trim()) continue;
     const match = /^(\$?[a-z]+)\s*=\s*(.+)$/.exec(line.trim());
     if (!match || !Object.hasOwn(rules, match[1]) || !rules[match[1]].test(match[2]) ||
-        entries.has(match[1]) || (entries.size === 0 && match[1] !== first)) {
+        entries.has(match[1]) || (first && entries.size === 0 && match[1] !== first)) {
       throw new Error("OpenUI statement is outside the registered layout");
     }
     entries.set(match[1], match[2]);
@@ -503,9 +558,79 @@ function checkedStatements(text, rules, first) {
   return entries;
 }
 
+function mapArguments(statement) {
+  return JSON.parse(`[${statement.slice("SoundMap(".length, statement.lastIndexOf(","))}]`);
+}
+
+function checkPatch(text, result, previous, editing) {
+  const statements = checkedStatements(text, editing ? editRules : patchRules);
+  if (statements.has("map")) {
+    const [stops, modes, indexes] = mapArguments(statements.get("map"));
+    const priorRoute = previous && mapArguments(previous).slice(0, 2);
+    if (stops.length > 5 || stops.some((stop) => !stop.trim() || stop.length > 100 ||
+        !result.trip.toLowerCase().includes(stop.toLowerCase())) ||
+        (stops.length ? stops.length < 2 || stops.length !== modes.length + 1 : modes.length > 0) ||
+        modes.some((mode) => !travelModes.includes(mode)) ||
+        (priorRoute && JSON.stringify([stops, modes]) !== JSON.stringify(priorRoute)) ||
+        indexes.some((index) => !result.brief.disruptions[index])) {
+      throw new Error("OpenUI map is outside the checked trip");
+    }
+  }
+  return statements;
+}
+
+function checkLayout(card, statements, result, editing = false) {
+  const { brief } = result;
+  const children = card.props.children.map(({ statementId }) => statementId);
+  const buttons = card.props.buttons?.map(({ statementId }) => statementId) ?? [];
+  const visible = [...children, ...buttons];
+  const conditions = { events: brief.events, hazards: brief.hazards, weather: brief.weather };
+  const plan = brief.status !== "clear" && brief.plan_b;
+  const required = ["map", "status", "sources"];
+  if (!editing) {
+    required.push("later", "coverage");
+    for (const [name, items] of Object.entries(conditions)) if (items?.length) required.push(name);
+    if (brief.status !== "clear") {
+      required.push("timeline", "advice");
+      if (brief.disruptions.length) required.push("impact");
+    }
+    if (brief.disruptions.length) required.push("explain");
+    if (plan) required.push("alternate", "plan");
+  }
+  const unavailablePanel = Object.entries(conditions).some(([name, items]) => !items?.length && children.includes(name));
+  const invalidIndexes = card.props.children.some(({ props }) => props.indexes &&
+    (new Set(props.indexes).size !== props.indexes.length || props.indexes.some((i) => !brief.disruptions[i])));
+  const explain = statements.get("explain")?.match(/(\d+)\)\)$/);
+  if (!["reply", ...stateNames].every((name) => statements.has(name)) ||
+      required.some((name) => !visible.includes(name)) ||
+      new Set(visible).size !== visible.length || unavailablePanel || invalidIndexes ||
+      (explain && !brief.disruptions[Number(explain[1])]) ||
+      (!plan && (visible.includes("alternate") || visible.includes("plan")))) {
+    throw new Error("OpenUI brief is missing required content or references unavailable evidence");
+  }
+}
+
+function changedEvidence(previous, next) {
+  const data = ({ brief, sources, snapshot, trip }) => ({
+    map: [trip, brief.disruptions, brief.hazards, brief.events, brief.plan_b],
+    status: [brief.status, brief.headline, sources, brief.status === "clear" && brief.advice],
+    timeline: [trip, brief.disruptions],
+    impact: brief.disruptions,
+    advice: brief.advice,
+    alternate: brief.plan_b,
+    weather: brief.weather,
+    hazards: brief.hazards,
+    events: brief.events,
+    sources: [sources, snapshot, brief.disruptions, brief.weather, brief.hazards, brief.events, brief.plan_b],
+  });
+  const before = data(previous);
+  return Object.entries(data(next)).filter(([name, value]) =>
+    JSON.stringify(before[name]) !== JSON.stringify(value)).map(([name]) => name);
+}
+
 export async function renderBriefUI(container, result, citations, signal, callbacks) {
   signal.throwIfAborted();
-  const library = briefLibrary(result, citations);
+  const library = briefLibrary();
   const parser = createParser(library.toJSONSchema(), library.root);
   const fail = () => queueMicrotask(callbacks.onFailure);
   const root = createRoot(container, { onCaughtError: fail, onUncaughtError: fail });
@@ -514,17 +639,25 @@ export async function renderBriefUI(container, result, citations, signal, callba
   let base = "";
   let committed = "";
   let committedAction = null;
-  let inFlight = false;
+  let pending = null;
   let sequence = 0;
+  let state = {};
+  let initialState;
+  let highlights = new Set();
+  let pulseTimer;
+  signal.addEventListener("abort", () => clearTimeout(pulseTimer), { once: true });
+  const pulse = (...names) => names.some((name) => highlights.has(name)) ? "" : undefined;
 
   function render(response, isStreaming, action = null) {
-    root.render(h(FollowUpContext.Provider, { value: action },
+    root.render(h(BriefContext.Provider, { value: { ...briefBindings(result, citations), pulse } },
+      h(FollowUpContext.Provider, { value: action },
       h(Renderer, {
-        response, library, isStreaming, onAction, publishObservability: false,
+        response, library, isStreaming, onAction, initialState, publishObservability: false,
+        onStateUpdate: (next) => { state = next; },
         onError: (errors) => {
           if (!isStreaming && errors.some((error) => error.severity !== "warning")) fail();
         },
-      })));
+      }))));
   }
 
   function validate(response) {
@@ -536,11 +669,11 @@ export async function renderBriefUI(container, result, citations, signal, callba
     return card;
   }
 
-  async function stream(body, onProgram) {
+  async function stream(body, onProgram, path = "/api/brief-ui", operationSignal = signal) {
     let buffer = "";
     let streamedLength = 0;
-    for await (const text of briefEvents(body, signal)) {
-      signal.throwIfAborted();
+    for await (const text of briefEvents(path, body, operationSignal)) {
+      operationSignal.throwIfAborted();
       buffer += text;
       if (buffer.length > MAX_PROGRAM) throw new Error("OpenUI brief is too long");
       const lastLine = buffer.lastIndexOf("\n") + 1;
@@ -549,12 +682,12 @@ export async function renderBriefUI(container, result, citations, signal, callba
         onProgram(buffer.slice(0, lastLine));
       }
     }
-    signal.throwIfAborted();
+    operationSignal.throwIfAborted();
     return buffer;
   }
 
   async function onAction({ type, params, formState }) {
-    if (type !== "BriefAction" || !committed || inFlight || signal.aborted) return;
+    if (type !== "BriefAction" || !committed || pending || signal.aborted) return;
     const { kind, index } = params;
     if (!Object.hasOwn(actionLabels, kind)) return;
     const action = { kind, previous: committed };
@@ -575,7 +708,8 @@ export async function renderBriefUI(container, result, citations, signal, callba
     const previewAction = { kind, index: action.index, offset: action.offset, sequence };
     const detail = new RegExp(`^Detail\\("(${detailKinds[kind].join("|")})"\\)$`);
     const rules = { reply: /^FollowUpResult\(\[lead,\s*support\]\)$/, lead: detail, support: detail };
-    inFlight = true;
+    const operation = new AbortController();
+    pending = operation;
     callbacks.onFollowUpStart();
     render(committed, true, committedAction);
     try {
@@ -583,7 +717,7 @@ export async function renderBriefUI(container, result, citations, signal, callba
         const statements = checkedStatements(program, rules, "reply");
         callbacks.onProgress({ count: statements.size, component: statements.size > 1 ? "Detail" : "FollowUpResult" });
         if (statements.size > 1) render(mergeStatements(base, program), true, previewAction);
-      });
+      }, "/api/brief-ui", AbortSignal.any([signal, operation.signal]));
       const statements = checkedStatements(patch, rules, "reply");
       if (statements.size !== 3 || statements.get("lead") === statements.get("support")) {
         throw new Error("Invalid OpenUI follow-up");
@@ -595,44 +729,164 @@ export async function renderBriefUI(container, result, citations, signal, callba
       render(committed, false, committedAction);
       callbacks.onComplete(committed);
     } catch (error) {
-      if (!signal.aborted) {
+      if (!signal.aborted && !operation.signal.aborted) {
         render(committed, false, committedAction);
         callbacks.onFollowUpError(error);
       }
     } finally {
-      inFlight = false;
+      if (pending === operation) pending = null;
     }
   }
 
-  const body = { brief: result.brief, trip: result.trip };
-  const program = await stream(body, (partial) => {
-    const statements = checkedStatements(partial, initialRules, "root");
-    const parsed = parser.parse(partial);
-    const last = Array.from(statements.values()).at(-1);
-    callbacks.onProgress({ count: parsed.meta.statementCount, component: /^([A-Z]\w*)\(/.exec(last)?.[1] });
-    render(partial, true);
-  });
-  const statements = checkedStatements(program, initialRules, "root");
-  const card = validate(program);
-  const required = ["map", "status", "sources", "$pane", "$offset", "$route", "reply", "later", "coverage"];
-  if (result.brief.status !== "clear") {
-    required.push("timeline", "advice");
-    if (result.brief.disruptions.length) required.push("impact");
+  async function generate(next, operationSignal, progressive) {
+    const program = await stream({ brief: next.brief, trip: next.trip }, (partial) => {
+      const statements = checkedStatements(partial, initialRules, "root");
+      const parsed = parser.parse(partial);
+      const last = Array.from(statements.values()).at(-1);
+      callbacks.onProgress({ count: parsed.meta.statementCount, component: /^([A-Z]\w*)\(/.exec(last)?.[1] });
+      if (progressive) render(partial, true);
+    }, "/api/brief-ui", operationSignal);
+    const statements = checkedStatements(program, initialRules, "root");
+    checkLayout(validate(program), statements, next);
+    return Number.isFinite(Date.parse(next.brief.departure))
+      ? mergeStatements(program, "$offset = 0")
+      : program;
   }
-  if (result.brief.status !== "clear" && result.brief.plan_b) required.push("alternate", "plan");
-  if (result.brief.disruptions.length) required.push("explain");
-  const panels = card.props.children.map(({ typeName }) => typeName);
-  const buttons = card.props.buttons?.map(({ statementId }) => statementId) ?? [];
-  if (required.some((name) => !statements.has(name)) ||
-      Boolean(result.brief.hazards?.length) !== panels.includes("HazardCard") ||
-      Boolean(result.brief.weather?.length) !== panels.includes("WeatherStrip") ||
-      Boolean(result.brief.events?.length) !== panels.includes("EventCard") ||
-      new Set(panels).size !== panels.length ||
-      new Set(buttons).size !== buttons.length ||
-      statements.has("explain") && !result.brief.disruptions[Number(statements.get("explain").match(/(\d+)\)\)$/)[1])]) {
-    throw new Error("OpenUI brief is missing required content or has duplicate controls");
+
+  function pause() {
+    pending?.abort();
+    pending = null;
+    render(committed, true, committedAction);
   }
-  base = committed = program;
+
+  function liveProgram() {
+    const prior = parser.parse(committed).stateDeclarations;
+    return mergeStatements(committed, stateNames.map((name) =>
+      `${name} = ${JSON.stringify(state[name] ?? prior[name])}`).join("\n"));
+  }
+
+  function readEdit(text) {
+    if (!text.trimStart().startsWith("RECHECK:")) return null;
+    const match = /^RECHECK: ("(?:[^"\\]|\\.)*")$/.exec(text.trim());
+    const trip = match ? JSON.parse(match[1]).trim() : "";
+    if (!trip || trip.length > 500 || /[\x00-\x1f]/.test(trip)) throw new Error("Invalid edited trip");
+    return trip;
+  }
+
+  async function applyPatch(next, nextCitations, request) {
+    const editing = request !== undefined;
+    if (pending || signal.aborted) return;
+    const operation = new AbortController();
+    pending = operation;
+    const operationSignal = AbortSignal.any([signal, operation.signal]);
+    callbacks.onPatchStart(editing);
+    clearTimeout(pulseTimer);
+    highlights = new Set();
+    render(committed, true, committedAction);
+
+    try {
+      const program = liveProgram();
+      const previous = checkedStatements(program, committedRules);
+      const previousMap = result.trip === next.trip ? previous.get("map") : null;
+      const body = { program, brief: next.brief, trip: next.trip, departure: next.brief.departure ?? null };
+      const path = editing ? "/api/brief-ui/edit" : "/api/brief-ui/patch";
+      let updated, statements, editedTrip;
+
+      try {
+        const patch = await stream(editing ? { ...body, request } : { ...body, previous_trip: result.trip }, (text) => {
+          if (editing && readEdit(text)) return callbacks.onPatchText(text);
+          checkPatch(text, next, previousMap, editing);
+          callbacks.onPatchText(text);
+        }, path, operationSignal);
+        editedTrip = editing && readEdit(patch);
+        if (editedTrip) {
+          callbacks.onPatchText(patch);
+        } else {
+          statements = checkPatch(patch, next, previousMap, editing);
+          updated = mergeStatements(program, patch);
+          const card = validate(updated);
+          const merged = checkedStatements(updated, committedRules);
+          if ([...statements].some(([name, value]) => !merged.has(name) || previous.get(name) === value)) {
+            throw new Error("OpenUI patch contains an unused or unchanged statement");
+          }
+          if (!editing && merged.get("reply") !== "FollowUpResult([])") {
+            throw new Error("OpenUI recheck retained an old follow-up");
+          }
+          const { stateDeclarations: nextState } = parser.parse(updated);
+          const pane = merged.has("timeline") || merged.has("impact");
+          const plan = next.brief.status !== "clear" && next.brief.plan_b;
+          const offset = nextState.$offset;
+          const bindings = briefBindings(next, nextCitations);
+          const usableOffset = offset === 0 || Number.isFinite(bindings.checkedDeparture) || bindings.offsets.includes(offset);
+          if ((nextState.$pane === "timeline" && !pane) || (nextState.$route === "plan" && !plan) ||
+              (!usableOffset && (statements.has("$offset") || !editing)) ||
+              (!editing && next.trip !== result.trip && offset !== 0)) {
+            throw new Error("OpenUI patch selected an unavailable view");
+          }
+          checkLayout(card, merged, next, editing);
+          callbacks.onPatchText(patch);
+        }
+      } catch (error) {
+        if (editing || operationSignal.aborted) throw error;
+        callbacks.onPatchFallback();
+        updated = await generate(next, operationSignal, false);
+        statements = null;
+      }
+
+      if (editedTrip) {
+        if (editedTrip === result.trip) throw new Error("The trip input is unchanged");
+        callbacks.onRecheck(editedTrip);
+        return;
+      }
+
+      const parsed = parser.parse(updated);
+      highlights = new Set(statements?.keys());
+      if (!editing) for (const name of changedEvidence(result, next)) highlights.add(name);
+      if (statements?.has("root")) {
+        const prior = parser.parse(program).root.props;
+        for (const field of ["children", "buttons"]) {
+          const before = (prior[field] ?? []).map(({ statementId }) => statementId);
+          const after = (parsed.root.props[field] ?? []).map(({ statementId }) => statementId);
+          const kept = before.filter((name) => after.includes(name));
+          const order = after.filter((name) => before.includes(name));
+          after.forEach((name) => {
+            if (!before.includes(name) || kept.indexOf(name) !== order.indexOf(name)) highlights.add(name);
+          });
+        }
+      }
+      initialState = state = parsed.stateDeclarations;
+      result = next;
+      citations = nextCitations;
+      committed = updated;
+      if (!editing) committedAction = null;
+      base = mergeStatements(updated, "reply = FollowUpResult([])");
+      render(committed, false, committedAction);
+      if (highlights.size) {
+        pulseTimer = setTimeout(() => {
+          highlights = new Set();
+          if (!pending) render(committed, false, committedAction);
+        }, 720);
+      }
+      callbacks.onComplete(committed);
+      callbacks.onPatchComplete(statements?.size, editing && statements?.has("$offset") ? initialState.$offset : undefined, editing);
+    } catch (error) {
+      if (!operationSignal.aborted) {
+        render(committed, false, committedAction);
+        if (editing) callbacks.onPatchError(error);
+        else throw error;
+      }
+    } finally {
+      if (pending === operation) pending = null;
+    }
+  }
+
+  if (Number.isFinite(Date.parse(result.brief.departure))) initialState = state = { $offset: 0 };
+  base = committed = await generate(result, signal, true);
   render(committed, false);
   callbacks.onComplete(committed);
+  return {
+    pause,
+    recheck: (next, nextCitations) => applyPatch(next, nextCitations),
+    edit: (request) => applyPatch(result, citations, request),
+  };
 }

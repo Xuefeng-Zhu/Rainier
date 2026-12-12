@@ -2,10 +2,17 @@
 
 import json
 import struct
+from copy import deepcopy
 from pathlib import Path
+from urllib.error import URLError
 from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 import pytest
+from fastapi.testclient import TestClient
+
+from api.index import app
+from api.radar import DEMO_TRIP, demo_disruption
 
 playwright = pytest.importorskip("playwright.sync_api")
 PUBLIC = Path(__file__).resolve().parents[1] / "public"
@@ -21,6 +28,92 @@ def webkit():
         browser = engine.launch()
         yield browser
         browser.close()
+
+
+def test_openui_patches_keep_existing_components_mounted(webkit, monkeypatch):
+    monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+    monkeypatch.setenv("RATE_LIMIT_DISABLED", "1")
+    result = demo_disruption()
+    refreshed = deepcopy(result)
+    refreshed["brief"].update(headline="Updated checked headline", weather=[])
+    refreshed["monitor"] = {"changed_count": 1, "sources": []}
+    radars = iter([result, refreshed, refreshed])
+    requests = []
+    modules, cdn_errors = {}, []
+    page = webkit.new_page(viewport={"width": 390, "height": 844}, reduced_motion="reduce")
+
+    def cdn(route):
+        url = route.request.url
+        if url not in modules:
+            try:
+                with urlopen(url, timeout=10) as response:
+                    modules[url] = response.read()
+            except (URLError, TimeoutError) as error:
+                cdn_errors.append(f"{url}: {error}")
+                route.abort()
+                return
+        route.fulfill(body=modules[url], content_type="text/javascript", headers={"Access-Control-Allow-Origin": "*"})
+
+    def layout(route):
+        path = urlsplit(route.request.url).path
+        requests.append(path)
+        if path.endswith("/patch") and requests.count(path) == 2:
+            events = [
+                {"text": 'map = SoundMap(["Unverified", "Seattle"], ["ferry"], [0], $route)\n'},
+                {"done": True},
+            ]
+            route.fulfill(content_type="text/event-stream",
+                          body="".join(f"data: {json.dumps(event)}\n\n" for event in events))
+            return
+        response = client.post(path, json=route.request.post_data_json)
+        route.fulfill(status=response.status_code, content_type=response.headers["content-type"], body=response.content)
+
+    page.route("https://esm.sh/**", cdn)
+    page.route("https://fonts.*/**", lambda route: route.abort())
+    page.route(f"{ORIGIN}/**", lambda route: route.fulfill(
+        path=PUBLIC / (route.request.url.removeprefix(ORIGIN).strip("/") or "index.html"),
+    ))
+    page.route(f"{ORIGIN}/api/health", lambda route: route.fulfill(json={"demo_mode": True, "demo_trip": DEMO_TRIP}))
+    page.route(f"{ORIGIN}/api/radar", lambda route: route.fulfill(json=next(radars)))
+    page.route(f"{ORIGIN}/api/brief-ui**", layout)
+    try:
+        with TestClient(app) as client:
+            page.goto(ORIGIN, wait_until="domcontentloaded")
+            page.locator("#demo-trip").click()
+            try:
+                playwright.expect(page.locator("#dashboard-edit")).to_be_visible(timeout=20000)
+            except AssertionError:
+                if cdn_errors:
+                    pytest.skip(f"OpenUI renderer CDN unavailable: {cdn_errors[0]}")
+                raise
+            sound_map = page.locator(".sound-map")
+            status_ring = page.locator(".generated-status-ring")
+            map_node = sound_map.element_handle()
+            ring_node = status_ring.element_handle()
+
+            page.get_by_role("button", name="Leave 30 min later").click()
+            playwright.expect(page.locator("#dashboard-patch pre")).to_have_text("$offset = 30")
+            playwright.expect(page.locator("#departure-offset")).to_have_value("30")
+            playwright.expect(page.locator("#dashboard-update")).to_have_text("Updated by Claude · 1 statement")
+            assert sound_map.evaluate("(node, before) => node === before", map_node)
+
+            page.locator("#recheck").click()
+            playwright.expect(page.locator("#dashboard-patch pre")).to_contain_text("root = Card(")
+            playwright.expect(status_ring).to_contain_text("Updated checked headline")
+            playwright.expect(page.locator("#departure-offset")).to_have_value("30")
+            playwright.expect(page.locator(".generated-panel-slot[data-panel='WeatherStrip']")).to_have_count(0)
+            assert sound_map.evaluate("(node, before) => node === before", map_node)
+            assert status_ring.evaluate("(node, before) => node === before", ring_node)
+            assert requests == ["/api/brief-ui", "/api/brief-ui/edit", "/api/brief-ui/patch"]
+
+            with page.expect_response(f"{ORIGIN}/api/brief-ui", timeout=10000):
+                page.locator("#recheck").click()
+            playwright.expect(page.locator("#dashboard-patch")).to_be_hidden()
+            playwright.expect(page.locator("#generative-status")).to_be_hidden(timeout=10000)
+            assert requests[-2:] == ["/api/brief-ui/patch", "/api/brief-ui"]
+            assert sound_map.evaluate("(node, before) => node === before", map_node)
+    finally:
+        page.close()
 
 
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
@@ -115,6 +208,15 @@ def test_mobile_mountain_loader_and_result_order(webkit, motion):
         page.evaluate("""() => {
             window.sourceTransfers = 0;
             window.alpenglowPulses = 0;
+            window.observedRainBlend = false;
+            new MutationObserver(() => {
+                const opacity = Number(document.querySelector('[data-scene="rain"]')?.style.opacity);
+                if (opacity > 0 && opacity < 1 && document.querySelector('[data-scene="overcast"]')) {
+                    window.observedRainBlend = true;
+                }
+            }).observe(document.querySelector('#weather-scene'), {
+                subtree: true, attributeFilter: ['style'],
+            });
             document.querySelector('.rainier-alpenglow').addEventListener('animationstart', () => {
                 window.alpenglowPulses++;
             });
@@ -152,10 +254,7 @@ def test_mobile_mountain_loader_and_result_order(webkit, motion):
         playwright.expect(page.locator("#plan-b-why")).to_be_hidden()
         playwright.expect(body).to_have_attribute("data-weather", "rain")
         rain = page.locator('.weather-sky[data-scene="rain"]')
-        page.wait_for_function("""() => {
-            const opacity = Number(document.querySelector('[data-scene="rain"]')?.style.opacity);
-            return opacity > 0 && opacity < 1 && !!document.querySelector('[data-scene="overcast"]');
-        }""")
+        page.wait_for_function("window.observedRainBlend")
         playwright.expect(page.locator("#loading")).to_be_hidden()
         playwright.expect(progress_bar).to_have_js_property("value", 5)
         playwright.expect(page.locator("#ferry-step-count")).to_have_text("5 / 5")

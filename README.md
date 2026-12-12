@@ -46,6 +46,7 @@ flowchart LR
 | **Weather scene and events** | The backdrop reacts to trip weather and daylight. See conditions at recognized endpoints, cited hazards, and crowd advice for Lumen Field, T-Mobile Park, Climate Pledge Arena, and Husky Stadium when relevant. |
 | **Departure what-if** | Move the slider in 15-minute steps from two hours earlier to four hours later. Rainier estimates how timing changes the outlook from the current check. |
 | **Generative view and SoundMap** | Open the streamed dashboard to explore the route, supported alternates, hazards, and events when available. **How this was built** shows the OpenUI Lang program. |
+| **Dashboard edits and rechecks** | Ask the dashboard to change the departure preview, switch to Plan B, or focus on a mode. Trip changes run a fresh check. Recheck and Monitor refresh the mounted dashboard with streamed OpenUI Lang diffs. Open **Patch** to read the assignments. Travel facts and citations come from the checked brief. |
 | **Sound and share** | Toggle sound and vibration. **Share** creates a PNG for the selected departure, using native sharing when supported and a download otherwise. |
 
 ## Quickstart
@@ -100,6 +101,8 @@ Import the repository with the repository root as the project root. Choose **Oth
 | `POST /api/radar` | `trip` (1–500 characters), optional `prev` snapshot and `demo_sample`. | JSON with `brief`, `checked_at`, `sources`, `snapshot`, `changed`, `first_check`, `demo_mode`, and `trace`. With `Accept: text/event-stream`, normal checks stream `progress` and end with `result` or `error`. The explicit demo sample returns JSON. |
 | `POST /api/brief` | Same as `/api/radar`. | Alias for `/api/radar`. |
 | `POST /api/brief-ui` | `brief`, optional `trip` and `action` for a follow-up. | SSE with OpenUI Lang text chunks and a final `done` message on success. |
+| `POST /api/brief-ui/patch` | Previous `program`, new `brief`, optional `trip`, `previous_trip`, and checked `departure`. | SSE with changed OpenUI Lang assignments. |
+| `POST /api/brief-ui/edit` | `program`, `brief`, `request`, and optional `trip` and checked `departure`. | SSE with layout/state assignments or a `RECHECK:` line carrying the revised trip as a JSON string. |
 | `POST /api/deep-dive` | `trip`, `brief`, optional timezone-aware `departure` and `resume_token`. | JSON with `report`, numbered `sources`, `bullets`, and `simulated`. A timeout can return a continuation token in `X-Radar-Research-Resume`. |
 
 Use a returned `snapshot` as `prev` on the next check. FastAPI also exposes [interactive API docs](http://localhost:8000/docs) locally.

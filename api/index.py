@@ -4,19 +4,19 @@ import asyncio
 import json
 import logging
 import os
-from pathlib import Path
-from typing import Annotated
-
 import threading
 import time
 from collections import defaultdict, deque
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, model_validator
 
-from api.brief_ui import FollowUp, stream_brief_ui
+from api.brief_ui import FollowUp, LayoutEdit, LayoutPatch, stream_brief_ui, stream_layout_patch
 from api.deep_dive import ResearchTimeout, deep_dive
 from api.radar import DEMO_TRIP, Brief, RadarError, demo_disruption, demo_mode, radar
 
@@ -163,19 +163,36 @@ async def research_trip(request: DeepDiveRequest) -> dict:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
-@app.post("/api/brief-ui", dependencies=[Depends(rate_limit)])
-async def brief_ui(request: BriefUIRequest) -> StreamingResponse:
+def brief_ui_key() -> str:
     key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not demo_mode() and not key:
         raise HTTPException(
             status_code=503,
             detail="Claude requires an Anthropic API key. Set ANTHROPIC_API_KEY or enable demo mode.",
         )
+    return key
+
+
+def layout_response(events: AsyncIterator[str]) -> StreamingResponse:
     return StreamingResponse(
-        stream_brief_ui(request.brief, key, request.trip, request.action),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache, no-transform"},
+        events, media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
     )
+
+
+@app.post("/api/brief-ui", dependencies=[Depends(rate_limit)])
+async def brief_ui(request: BriefUIRequest) -> StreamingResponse:
+    return layout_response(stream_brief_ui(request.brief, brief_ui_key(), request.trip, request.action))
+
+
+@app.post("/api/brief-ui/patch", dependencies=[Depends(rate_limit)])
+async def patch_brief_ui(request: LayoutPatch) -> StreamingResponse:
+    return layout_response(stream_layout_patch(request, brief_ui_key()))
+
+
+@app.post("/api/brief-ui/edit", dependencies=[Depends(rate_limit)])
+async def edit_brief_ui(request: LayoutEdit) -> StreamingResponse:
+    return layout_response(stream_layout_patch(request, brief_ui_key()))
 
 
 # Vercel serves public/ through its static builder. Uvicorn serves the same
