@@ -1,3 +1,5 @@
+import { eventCard } from "./events.js";
+
 const dateTime = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Los_Angeles", weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName: "short",
 });
@@ -60,13 +62,14 @@ function dom(tag, props, ...children) {
   return node;
 }
 
-export function renderWeather(container, brief, sourceLink) {
+export function renderConditions(container, brief, sourceLink) {
   const citation = (url, text, title) => {
     const link = sourceLink(url, text);
     link.setAttribute("aria-label", title);
     return link;
   };
-  const sections = [weatherStrip(dom, brief.weather, citation), hazardCard(dom, brief.hazards, citation)].filter(Boolean);
+  const sections = [eventCard(dom, brief.events, citation), weatherStrip(dom, brief.weather, citation),
+    hazardCard(dom, brief.hazards, citation)].filter(Boolean);
   container.replaceChildren(...sections);
   container.hidden = !sections.length;
 }

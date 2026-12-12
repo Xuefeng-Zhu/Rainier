@@ -529,6 +529,11 @@ a:hover { color: var(--accent); }
 .sound-map-legend span:not([class])::before { content: none; }
 .sound-map-legend .legend-alternate::before { border-top: 2px dashed #f2b7ff; }
 .sound-map-legend .legend-incident::before { width: 6px; height: 6px; border: 0; border-radius: 50%; background: #f7cc8e; }
+.sound-map-legend .legend-event::before { width: 8px; height: 8px; border: 1px solid currentColor; border-radius: 3px; }
+.sound-map-event button { width: 28px; height: 28px; left: -14px; top: -14px; }
+.sound-map-event button::before { content: none; }
+.sound-map-event button span { width: 20px; height: 20px; padding: 2px; border-radius: 5px; }
+.sound-map-event .venue-icon { width: 14px; height: 14px; }
 
 .generated-status-ring {
   display: grid;
@@ -988,9 +993,9 @@ main:has(#results:not([hidden])) .presets button { flex: none; white-space: nowr
 }
 @keyframes brief-in { from { opacity: 0; transform: translateY(6px); } }
 
-/* Departure weather and trip hazards */
+/* Departure weather, trip hazards and events */
 #weather-layer { display: grid; gap: 10px; margin-top: 12px; }
-.weather-strip, .weather-hazards {
+.weather-strip, .weather-hazards, .trip-events {
   grid-column: 1 / -1;
   min-width: 0;
   padding: 14px 16px;
@@ -1006,7 +1011,31 @@ main:has(#results:not([hidden])) .presets button { flex: none; white-space: nowr
     backdrop-filter: blur(10px) saturate(135%);
   }
 }
-.weather-strip h2, .weather-hazards h2 { font-size: 1rem; }
+.weather-strip h2, .weather-hazards h2, .trip-events h2 { font-size: 1rem; }
+.trip-events { background: var(--panel-gradient); border-color: var(--rule); }
+.event-list { display: grid; gap: 8px; margin-top: 9px; }
+.event-row {
+  padding: 9px 11px;
+  border: 1px solid var(--palette-highlight);
+  border-radius: 9px;
+  background: var(--palette-control);
+  overflow-wrap: anywhere;
+}
+.event-venue { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; margin-bottom: 4px; }
+.venue-icon { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.event-chip {
+  padding: .15em .55em;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  color: var(--marker, var(--palette-detail));
+  background: var(--marker-bg, var(--palette-highlight));
+  font-size: .73rem;
+  text-transform: capitalize;
+}
+.event-time { color: var(--muted); font-size: .8rem; }
+.event-advice { margin-top: 4px; font-size: .88rem; }
+.event-row a { display: inline-block; margin-top: 7px; color: var(--accent); font-size: .78rem; }
+.event-row a:hover { color: var(--ink); }
 .weather-points { display: grid; gap: 9px; margin-top: 10px; }
 .weather-point {
   min-width: 0;

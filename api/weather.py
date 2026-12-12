@@ -1,9 +1,10 @@
 """Departure forecasts and active alerts from the National Weather Service."""
 
 import re
+from calendar import month_abbr, month_name
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from threading import Lock
 from time import monotonic
 from typing import Annotated, Literal
@@ -91,6 +92,11 @@ _PLACE = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(_ALIASES, key=len,
 _ROUTE = re.compile(r"\s*(?:→|->)\s*|\s+to\s+", re.I)
 _CLOCK = re.compile(r"\b(\d{1,2})(?::([0-5]\d))?\s*([ap])\.?\s*m\.?\b|\b([01]?\d|2[0-3]):([0-5]\d)\b", re.I)
 _DAY = re.compile(r"\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", re.I)
+_MONTHS = {name.casefold(): i for names in (month_name, month_abbr) for i, name in enumerate(names) if i}
+_NAMED_DATE = re.compile(
+    r"\b(" + "|".join(_MONTHS) + r")\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b", re.I,
+)
+_NUMERIC_DATE = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\b")
 
 
 def route_endpoints(trip: str) -> list[Point | None]:
@@ -113,9 +119,18 @@ def departure_time(trip: str, now: datetime) -> datetime:
     day = now.date()
     explicit_day = True
     iso = re.search(r"\b\d{4}-\d{2}-\d{2}\b", trip)
+    named = _NAMED_DATE.search(trip)
+    numeric = _NUMERIC_DATE.search(trip)
     if iso:
         try:
             day = datetime.fromisoformat(iso[0]).date()
+        except ValueError:
+            explicit_day = False
+    elif match := named or numeric:
+        month = _MONTHS[match[1].casefold()] if named else int(match[1])
+        year = int(match[3]) if match[3] else day.year + ((month, int(match[2])) < (day.month, day.day))
+        try:
+            day = date(year, month, int(match[2]))
         except ValueError:
             explicit_day = False
     elif re.search(r"\btomorrow\b", trip, re.I):
