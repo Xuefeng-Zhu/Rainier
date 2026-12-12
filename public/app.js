@@ -1,4 +1,6 @@
 import { renderWeather } from "./weather.js";
+import { mountLanding } from "./landing.js";
+import { createSignalTrace, readTripResponse } from "./signal-trace.js";
 
 const $ = (id) => document.getElementById(id);
 const form = $("trip-form");
@@ -19,6 +21,8 @@ const ferry = $("sailing-ferry");
 const departureBoard = $("departure-board");
 const generativeProgram = $("generative-program");
 const generativeAnnouncement = $("generative-announcement");
+const pushIn = mountLanding(document.querySelector(".screen"));
+const signals = createSignalTrace(element, safeUrl);
 
 const verdicts = {
   clear: ["Clear", "ok"],
@@ -322,15 +326,35 @@ function renderUpdates(result, trip, entries) {
 }
 
 function renderSources(sources, changed) {
-  $("sources").hidden = !sources.length;
+  const targets = new Map();
+  const disclosure = $("sources");
+  disclosure.hidden = !sources.length;
   $("source-list").replaceChildren(...sources.map((source) => {
     const row = element("li");
     const label = source.url ? sourceLink(source.url, source.name) : element("span", "", source.name);
     row.append(label, element("span", source.ok ? "badge tone-ok" : "badge tone-cancel",
       source.ok ? "Available" : "Unavailable"));
     if (changed.includes(source.id)) row.append(element("span", "badge tone-warn", "Updated"));
+    const returned = signals.sources.get(source.id);
+    if (returned?.size) {
+      const links = element("div", "signal-source-links");
+      const byUrl = new Map();
+      for (const [url, item] of returned) {
+        if (safeUrl(source.url) === url) {
+          byUrl.set(url, label);
+        } else {
+          const link = sourceLink(url, item.title);
+          byUrl.set(url, link);
+          links.append(link);
+        }
+      }
+      if (links.childElementCount) row.append(links);
+      targets.set(source.id, byUrl);
+    }
     return row;
   }));
+  if (targets.size) disclosure.open = true;
+  return targets;
 }
 
 function renderTrace(steps) {
@@ -487,10 +511,11 @@ function renderBrief(result, trip) {
   renderPlanB(brief.plan_b);
   renderUpdates(result, trip, entries);
   renderTrace(result.trace || []);
-  renderSources(result.sources, result.changed);
+  const targets = renderSources(result.sources, result.changed);
   latestResult = { ...result, trip };
   $("results").hidden = false;
   $("announcement").textContent = "";
+  return targets;
 }
 
 async function checkTrip(trip, sample = false) {
@@ -502,6 +527,7 @@ async function checkTrip(trip, sample = false) {
   generativeView.open = false;
   lastRequestedTrip = trip;
   lastRequestedSample = sample;
+  tripInput.blur();
   controls.forEach((control) => { control.disabled = true; });
   $("error").hidden = true;
   $("results").hidden = true;
@@ -516,32 +542,44 @@ async function checkTrip(trip, sample = false) {
   loading.classList.remove("checking-docking", "checking-complete");
   $("announcement").textContent = "Checking your trip.";
   $("checking-time").textContent = "0 s elapsed";
-  loading.hidden = false;
+  signals.reset(trip, sample, !$("demo-mode").hidden);
   const progressTimer = setInterval(() => {
     $("checking-time").textContent = `${Math.floor((performance.now() - started) / 1000)} s elapsed`;
   }, 1000);
 
   try {
-    const response = await fetch("/api/radar", {
+    const bufferedSteps = [];
+    const request = fetch("/api/radar", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify(sample ? { trip, demo_sample: true } : { trip, prev: loadSnapshot() }),
     }).catch(() => {
       throw new Error("Check your connection, then try again.");
-    });
-    if (!response.ok) throw new Error("Try again in a moment.", { cause: response });
-    const result = await response.json();
+    }).then((response) => readTripResponse(response, (step) => {
+      if (loading.hidden) bufferedSteps.push(step);
+      else signals.record(step);
+    })).then((result) => ({ result }), (error) => ({ error }));
+
+    await pushIn(trip);
+    hero.hidden = false;
+    loading.hidden = false;
+    for (const step of bufferedSteps) signals.record(step);
+    const { result, error } = await request;
+    if (error) throw error;
+    const transfers = signals.takeTransfers();
     await dockFerry();
-    renderBrief(result, trip);
+    const targets = renderBrief(result, trip);
     if (!sample) saveSnapshot(result.snapshot);
     receivedBrief = true;
     verdict.focus({ preventScroll: true });
     if (departureBoard.getBoundingClientRect().top < 0) departureBoard.scrollIntoView();
+    signals.flyToSources(transfers, targets);
   } catch (error) {
     loading.hidden = true;
     const response = error.cause;
     const limited = response?.status === 429;
     const unavailable = response?.status === 503;
+    hero.hidden = false;
     hero.dataset.state = "error";
     verdict.textContent = "Check unavailable.";
     $("announcement").textContent = "";

@@ -116,6 +116,48 @@ def tool_call(name, args, call_id):
     return response
 
 
+def test_radar_stream_marks_real_tool_calls_and_uses_returned_sources(monkeypatch, sdk):
+    state, tavily, claude = sdk
+    state["news"] = [NEWS_RESULT]
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
+    calls = [
+        tool_call("check_official_sources", {}, "official"),
+        tool_call("search_local_news", {"query": "SR 520 closure"}, "search"),
+        tool_call("extract_page", {"url": NEWS_URL}, "extract"),
+        tool_call("submit_brief", CLAUDE_BRIEF, "submit"),
+    ]
+    claude.messages.create.side_effect = calls * 2
+
+    def read_events(client):
+        with client.stream("POST", "/api/radar", json={"trip": TRIP},
+                           headers={"Accept": "text/event-stream"}) as response:
+            assert response.headers["content-type"].startswith("text/event-stream")
+            return [(event.removeprefix("event: "), json.loads(data.removeprefix("data: ")))
+                    for frame in response.read().decode().strip().split("\n\n")
+                    for event, data in [frame.splitlines()]]
+
+    with TestClient(app) as client:
+        events = read_events(client)
+        cached = read_events(client)
+
+    assert events[-1][0] == "result"
+    result = events[-1][1]
+    progress = [data for event, data in events if event == "progress"]
+    assert [step["context"] for step in progress if step["tool"] == "claude tool_use"] == [
+        "check_official_sources", "search_local_news", "extract_page", "submit_brief",
+    ]
+    assert progress[0]["tool"] == "claude tool_use"
+    assert progress[-1]["context"] == "submit_brief"
+    assert sum(step["tool"] == "tavily.extract" for step in progress) == tavily.extract.call_count == 2
+    assert sum(step["tool"] == "tavily.search" for step in progress) == tavily.search.call_count == 2
+    source_ids = {item["id"] for item in result["sources"]}
+    returned = [source for step in progress for source in step["sources"]]
+    assert {source["url"] for source in returned} == {WSF_URL, NEWS_URL}
+    assert all(source["source_id"] in source_ids for source in returned)
+    assert any(source["title"] == NEWS_RESULT["title"] for source in returned)
+    assert [step["tool"] for event, step in cached if event == "progress"] == ["claude tool_use"] * 4
+
+
 def test_monitor_uses_last_successful_fingerprint():
     feeds = [{"id": "wsf", "hash": "new"}, {"id": "metro", "hash": None},
              {"id": "roads", "hash": "now-tracked"}, {"id": "bridges", "hash": "same"}]

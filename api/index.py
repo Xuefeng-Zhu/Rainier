@@ -1,5 +1,8 @@
 """FastAPI entry point for Uvicorn and Vercel."""
 
+import asyncio
+import json
+import logging
 import os
 from pathlib import Path
 from typing import Annotated
@@ -17,6 +20,7 @@ from api.brief_ui import FollowUp, stream_brief_ui
 from api.radar import DEMO_TRIP, Brief, RadarError, demo_disruption, demo_mode, radar
 
 app = FastAPI(title="Sound Check", description="Puget Sound commute radar")
+logger = logging.getLogger(__name__)
 
 
 # Best-effort per-IP rate limit. Each serverless instance keeps its own
@@ -92,15 +96,49 @@ def health() -> dict:
 
 @app.post("/api/brief", dependencies=[Depends(rate_limit)])
 @app.post("/api/radar", dependencies=[Depends(rate_limit)])
-def check_trip(request: RadarRequest) -> dict:
+def check_trip(request: RadarRequest, http: Request):
     if request.demo_sample:
         if not demo_mode() or request.trip != DEMO_TRIP:
             raise HTTPException(status_code=422, detail="The simulated trip is unavailable.")
         return demo_disruption()
+    if "text/event-stream" in http.headers.get("accept", ""):
+        return StreamingResponse(
+            stream_trip(request), media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache, no-transform", "Vary": "Accept", "X-Accel-Buffering": "no"},
+        )
     try:
         return radar(request.trip, request.prev)
     except RadarError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+async def stream_trip(request: RadarRequest):
+    loop = asyncio.get_running_loop()
+    events = asyncio.Queue()
+
+    def publish(event, data):
+        loop.call_soon_threadsafe(events.put_nowait, (event, data))
+
+    def run():
+        try:
+            result = radar(request.trip, request.prev, progress=lambda step: publish("progress", step))
+            publish("result", result)
+        except RadarError as exc:
+            publish("error", {"status": exc.status_code, "detail": str(exc)})
+        except Exception:
+            logger.exception("Trip stream failed")
+            publish("error", {"status": 500, "detail": "Try again in a moment."})
+
+    worker = asyncio.create_task(asyncio.to_thread(run))
+    try:
+        while True:
+            event, data = await events.get()
+            yield f"event: {event}\ndata: {json.dumps(data)}\n\n"
+            if event != "progress":
+                break
+        await worker
+    finally:
+        worker.cancel()
 
 
 @app.post("/api/brief-ui", dependencies=[Depends(rate_limit)])
