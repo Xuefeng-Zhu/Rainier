@@ -120,23 +120,50 @@
 
 .ferry-visual {
   position: relative;
+  isolation: isolate;
   width: 100%;
-  aspect-ratio: 16 / 7;
+  height: clamp(112px, 24vw, 192px);
   overflow: hidden;
   border: 1px solid var(--rule);
   border-radius: var(--card-radius);
-  background: linear-gradient(180deg, #191d3e, #65517e 40%, #bb829b 55%, #474569 56%, #222947);
-  box-shadow: inset 0 1px var(--light-shadow);
+  background: radial-gradient(ellipse at 50% 65%, #aab7ed26, transparent 56%), var(--glass-gradient);
+  box-shadow: inset 0 1px var(--light-shadow), 0 8px 24px #04061633;
 }
-.ferry-visual canvas { display: block; width: 100%; height: 100%; }
+.ferry-canvas {
+  position: absolute;
+  inset: 0 7% 10px;
+  display: block;
+  width: 86%;
+  height: calc(100% - 10px);
+  opacity: 0;
+  mix-blend-mode: screen;
+  filter: drop-shadow(0 5px 9px #aab7ed66);
+}
+.ferry-visual[data-ready] .ferry-canvas { opacity: 1; }
+#checking-progress {
+  position: absolute;
+  inset: auto 7% 9px;
+  appearance: none;
+  width: 86%;
+  height: 2px;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #d3dcff26;
+  color: var(--route-light);
+}
+#checking-progress::-webkit-progress-bar { background: transparent; }
+#checking-progress::-webkit-progress-value { background: var(--route-light); }
+#checking-progress::-moz-progress-bar { background: var(--route-light); }
 @media (prefers-reduced-motion: no-preference) {
-  .ferry-visual:not(:has(canvas))::before {
+  .ferry-visual:not([data-ready])::before {
     position: absolute;
     inset: 0;
     content: "";
-    background: linear-gradient(110deg, transparent 30%, #e8d2f044 50%, transparent 70%);
+    background: linear-gradient(110deg, transparent 30%, #aab7ed29 50%, transparent 70%);
     animation: checking-shimmer 3s ease-in-out infinite;
   }
+  #checking-progress::-webkit-progress-value { transition: width 130ms var(--ease-out); }
 }
 .signal-scope { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .signal-icons {
@@ -182,7 +209,7 @@
   38% { transform: scale(1.18); filter: drop-shadow(0 0 4px var(--ok)); }
 }
 .signal-trace { width: min(100%, 560px); min-width: 0; }
-#signal-status { color: var(--muted); font-size: .8rem; }
+#signal-status { color: var(--muted); font: 400 .75rem/1.5 var(--font-mono); }
 #signal-paths {
   display: block;
   width: min(100%, 440px);

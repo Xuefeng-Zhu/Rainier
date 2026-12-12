@@ -5,6 +5,7 @@ import { createDepartureScenarios, departureLabel, firstOffset, lastOffset, stat
 import { setupSoundEffects } from "./sound-effects.js";
 import { shareBriefCard } from "./share-card.js";
 import { numberTicker } from "./number-ticker.js";
+import { playFerryLoader } from "./ferry-lottie.js";
 
 const $ = (id) => document.getElementById(id);
 const form = $("trip-form");
@@ -23,6 +24,7 @@ const verdictCard = verdict.closest(".verdict-card");
 const tripOutput = $("trip-output");
 const loading = $("loading");
 const ferryVisual = $("sailing-ferry");
+const checkingProgress = $("checking-progress");
 const departureBoard = $("departure-board");
 const generativeProgram = $("generative-program");
 const generativeAnnouncement = $("generative-announcement");
@@ -752,13 +754,10 @@ async function checkTrip(trip, sample = false) {
   loading.classList.remove("checking-complete");
   $("announcement").textContent = "Checking your trip.";
   $("checking-time").textContent = "0 s elapsed";
+  checkingProgress.value = 0;
   signals.reset(sample, !$("demo-mode").hidden);
   loading.hidden = false;
-  let scene;
-  let awaitingScene = true;
-  import("./ferry-3d.js").then(({ createFerryScene }) => {
-    if (awaitingScene) scene = createFerryScene(ferryVisual, reducedMotion);
-  }).catch(() => { /* The loading card shows its CSS fallback. */ });
+  const stopFerry = playFerryLoader(ferryVisual, reducedMotion);
   tripOutput.scrollIntoView({ behavior: scrollBehavior() });
   const progressTimer = setInterval(() => {
     $("checking-time").textContent = `${Math.floor((performance.now() - started) / 1000)} s elapsed`;
@@ -772,11 +771,14 @@ async function checkTrip(trip, sample = false) {
     }).catch(() => {
       throw new Error("Check your connection, then try again.");
     });
-    const result = await readTripResponse(response, (step) => signals.record(step));
+    const result = await readTripResponse(response, (step) => {
+      signals.record(step);
+      const submittingBrief = step.tool === "claude tool_use" && step.context === "submit_brief";
+      checkingProgress.value = Math.max(checkingProgress.value, submittingBrief ? 2 : 1);
+    });
+    checkingProgress.value = checkingProgress.max;
     if (!sample) signals.complete(result.demo_mode);
     const transfers = signals.takeTransfers();
-    awaitingScene = false;
-    await scene?.dock();
     sounds.dock();
     loading.classList.add("checking-complete");
     await Promise.allSettled(loading.getAnimations().map((animation) => animation.finished));
@@ -805,8 +807,7 @@ async function checkTrip(trip, sample = false) {
     $("error").focus({ preventScroll: true });
     tripOutput.scrollIntoView({ behavior: scrollBehavior() });
   } finally {
-    awaitingScene = false;
-    scene?.dispose();
+    stopFerry();
     clearInterval(progressTimer);
     controls.forEach((control) => { control.disabled = false; });
     checking = false;
