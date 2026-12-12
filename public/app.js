@@ -25,7 +25,6 @@ const tripOutput = $("trip-output");
 const loading = $("loading");
 const ferryVisual = $("sailing-ferry");
 const ferryProgress = createFerryProgress(ferryVisual);
-const departureBoard = $("departure-board");
 const generativeProgram = $("generative-program");
 const generativeAnnouncement = $("generative-announcement");
 const showTripWeather = createWeatherScene($("weather-scene"));
@@ -67,16 +66,7 @@ const traceTools = {
 };
 const resolved = /\b(?:back (?:on schedule|in service|to normal)|resumed|reopened|(?:alert|delay|closure|issue) (?:has been )?(?:cleared|resolved))\b/i;
 const cancelled = /\b(?:cancel(?:l)?(?:ed|ation)|will not (?:sail|run|operate))\b/i;
-const delayed = /\b(?:delays?|delayed|running (?:late|behind)|behind schedule)\b/i;
 const severity = { major: 2, minor: 1, info: 0 };
-const departureStatuses = {
-  "ON TIME": "ok",
-  "WATCH": "warn",
-  "DELAYED": "warn",
-  "DISRUPTED": "cancel",
-  "CANCELED": "cancel",
-  "PLAN B": "alt",
-};
 
 let snapshot = {};
 let lastRequestedTrip = "";
@@ -89,7 +79,6 @@ let latestResult = null;
 let generativeRequest = null;
 let deepDiveRequest = null;
 let deepDiveResume = null;
-let generativeReady = false;
 let departureScenarios;
 let currentScenario;
 let checkedEntries;
@@ -144,7 +133,7 @@ function rateLimitMessage(response) {
 function resetGenerativeView() {
   generativeRequest?.abort();
   generativeRequest = null;
-  generativeReady = false;
+  generativeContent.replaceChildren();
   generativeStatus.hidden = true;
   generativeAnnouncement.textContent = "";
   generativeProgram.hidden = true;
@@ -156,7 +145,7 @@ function resetGenerativeView() {
 }
 
 async function generateBrief() {
-  if (!generativeView.open || !latestResult || generativeRequest) return;
+  if (!latestResult || generativeRequest) return;
   const result = latestResult;
   const request = new AbortController();
   generativeRequest = request;
@@ -208,7 +197,6 @@ async function generateBrief() {
       },
       onComplete: (program) => {
         if (generativeRequest !== request) return;
-        generativeReady = true;
         generativeProgram.querySelector("pre").textContent = program.trim();
         generativeProgram.hidden = false;
         generativeView.removeAttribute("data-state");
@@ -222,14 +210,20 @@ async function generateBrief() {
   }
 }
 
-generativeView.addEventListener("toggle", () => {
-  if (generativeView.open) generateBrief();
-  else if (!generativeReady) resetGenerativeView();
+generativeRetry.addEventListener("click", () => {
+  $("explore-route-title").focus({ preventScroll: true });
+  generateBrief();
 });
 
-generativeRetry.addEventListener("click", () => {
-  generativeView.querySelector("summary").focus();
-  generateBrief();
+const sourcesDisclosure = $("sources");
+const sourceCheckLink = $("source-check-link");
+sourcesDisclosure.addEventListener("toggle", () => {
+  sourceCheckLink.setAttribute("aria-expanded", String(sourcesDisclosure.open));
+});
+sourceCheckLink.addEventListener("click", () => {
+  sourcesDisclosure.open = true;
+  sourcesDisclosure.querySelector("summary").focus({ preventScroll: true });
+  sourcesDisclosure.scrollIntoView({ behavior: scrollBehavior() });
 });
 
 function loadSnapshot() {
@@ -276,7 +270,7 @@ function alertRow(tag, title, details, iconName) {
 
 function renderUpdates(brief, sources, entries) {
   const sourceNames = new Map(sources.map((source) => [source.id, source.name]));
-  const onRoute = ({ item }) => item.affects_user || item.on_route === true;
+  const active = ({ item, tag }) => item.affects_user && tag !== "RESOLVED";
   const buildRow = ({ item, tag }, compact) => {
     const details = element("div", "alert-meta");
     const source = element("p");
@@ -284,30 +278,39 @@ function renderUpdates(brief, sources, entries) {
     const citation = sourceLink(item.source_url, sourceNames.get(item.source_id) || "Source");
     citation.classList.add("source-badge");
     source.append(mode + " · ", citation);
-    if (item.affects_user) source.append(" · Affects your trip");
+    if (item.severity) source.append(` · ${item.severity === "info" ? "Informational" : item.severity + " impact"}`);
     details.append(source);
-    const timing = [item.where, compact ? "" : item.when].filter(Boolean).join(" · ");
+    const [start, end] = [item.starts_at, item.ends_at].map((value) => {
+      const timestamp = Date.parse(value);
+      return Number.isFinite(timestamp) ? departureLabel(timestamp) : "";
+    });
+    const timeRange = start && end ? `${start} – ${end}` : start ? `From ${start}` : end ? `Until ${end}` : "";
+    const timing = [item.where, item.when || timeRange].filter(Boolean).join(" · ");
     if (timing) details.append(element("p", "", timing));
     if (!compact && item.summary && item.summary !== item.title) details.append(element("p", "alert-summary", item.summary));
     if (item.alternative) details.append(element("p", "", "Alternative · " + item.alternative));
     const modeIcon = ["RESOLVED", "CANCELLED"].includes(tag) ? null : modeIcons[item.mode];
     return alertRow(tag, item.title, details, modeIcon);
   };
-  const rows = entries.filter(onRoute).map((entry) => buildRow(entry, false));
-  const others = entries.filter((entry) => !onRoute(entry));
-  const elsewhere = others.map((entry) => buildRow(entry, true));
-  $("elsewhere-list").replaceChildren(...elsewhere);
+  const rows = entries.filter(active).map((entry) => buildRow(entry, false));
+  const others = entries.filter((entry) => !active(entry));
+  $("elsewhere-list").replaceChildren(...others.map((entry) => buildRow(entry, true)));
   $("elsewhere").hidden = !others.length;
-  $("elsewhere-title").textContent = `Elsewhere in the region (${others.length})`;
+  const parts = [
+    others.some(({ item, tag }) => tag !== "RESOLVED" && !item.on_route) && "Elsewhere",
+    others.some(({ item, tag }) => tag !== "RESOLVED" && item.on_route) && "Other departure times",
+    others.some(({ tag }) => tag === "RESOLVED") && "Resolved",
+  ].filter(Boolean);
+  $("elsewhere-title").textContent = parts.length ? `${parts.join(" · ")} (${others.length})` : "";
 
   const clear = brief.status === "clear" || brief.status === "ok";
-  if (clear && !entries.some(({ item, tag }) => item.affects_user && tag !== "RESOLVED")) {
+  if (clear && !rows.length) {
     rows.push(alertRow("CLEAR", "No active disruptions reported for your trip",
       element("p", "alert-meta", "Based on the sources checked.")));
   }
   if (!rows.length) {
     rows.push(element("li", "empty", others.length
-      ? "Nothing reported for your route. Unrelated alerts are listed below."
+      ? "No active disruptions reported for this departure. Other advisories are listed below."
       : "No disruptions to display from this check."));
   }
   $("updates-list").replaceChildren(...rows);
@@ -316,31 +319,30 @@ function renderUpdates(brief, sources, entries) {
 function renderTripStats(brief, entries, liveDeparture) {
   const active = entries.filter(({ item, tag }) => item.affects_user && tag !== "RESOLVED");
   const count = (value) => liveDeparture ? String(value) : numberTicker(value);
-  const stat = (label, value, caption, tone = "") => {
-    const row = element("li", "trip-stat" + (tone ? " tone-" + tone : ""));
-    const reading = element("strong", "stat-reading");
-    reading.append(value);
-    row.append(element("span", "stat-label mono", label), reading, element("span", "stat-caption", caption));
-    return row;
-  };
-  const stats = transportStats.map(([label, modes]) => {
+  const stats = [];
+  for (const [label, modes] of transportStats) {
     const total = active.filter(({ item }) => modes.includes(item.mode)).length;
-    return stat(label, count(total), total === 1 ? "On-route advisory" : "On-route advisories", total ? "warn" : "");
-  });
+    if (!total) continue;
+    const row = element("li", "trip-stat tone-warn");
+    row.append(`${label} · `, count(total), total === 1 ? " advisory" : " advisories");
+    stats.push(row);
+  }
   const [forecast] = brief.weather ?? [];
+  if (forecast) stats.push(element("li", "trip-stat", `${forecast.temp_f}°F · ${forecast.summary}`));
   const hazards = brief.hazards?.length ?? 0;
-  stats.push(stat("Weather", forecast ? `${forecast.temp_f}°F` : "—",
-    hazards ? `${hazards} trip ${hazards === 1 ? "hazard" : "hazards"}`
-      : forecast ? `${forecast.label} · ${forecast.summary}` : "Forecast unavailable",
-    hazards ? "warn" : ""));
+  if (hazards) {
+    const row = element("li", "trip-stat tone-warn");
+    row.append(count(hazards), hazards === 1 ? " weather hazard" : " weather hazards");
+    stats.push(row);
+  }
   $("hero-stats").replaceChildren(...stats);
-  $("hero-stats").hidden = false;
+  $("hero-stats").hidden = !stats.length;
 }
 
 function renderSources(sources, changed) {
   const targets = new Map();
-  const disclosure = $("sources");
-  disclosure.hidden = !sources.length;
+  $("source-list").hidden = !sources.length;
+  $("source-empty").hidden = !!sources.length;
   const gaps = sources.filter((source) => !source.ok).length;
   $("source-gaps").textContent = `${gaps} ${gaps === 1 ? "source was" : "sources were"} unavailable.`;
   $("source-gaps").hidden = !gaps;
@@ -368,7 +370,6 @@ function renderSources(sources, changed) {
     }
     return row;
   }));
-  if (targets.size) disclosure.open = true;
   return targets;
 }
 
@@ -376,7 +377,6 @@ function renderTrace({ trace: steps = [], tavily_capabilities: capabilities = []
   const trace = $("trace");
   const monitorSources = monitor?.sources ?? [];
   trace.hidden = !steps.length && !capabilities.length && !monitor;
-  trace.open = false;
   $("trace-capabilities").replaceChildren();
   for (const name of capabilities) addTavilyBadge($("trace-capabilities"), name, demo);
 
@@ -514,6 +514,7 @@ $("deep-dive-button").addEventListener("click", async () => {
 
 function renderPlanB(plan) {
   $("plan-b").hidden = !plan;
+  $("plan-b-details").open = false;
   if (!plan) return;
 
   $("plan-b-route").textContent = plan.route;
@@ -537,90 +538,6 @@ function routeLabel(brief, trip) {
     : trip.split(/,\s*(?=\d|at\b)|\s+at\s+(?=\d)/i, 1)[0].trim();
 }
 
-function departureRows(brief, trip, { status, entries, recommendPlan }) {
-  const defaultStatus = { clear: "ON TIME", watch: "WATCH", disrupted: "DISRUPTED" }[status];
-  const route = routeLabel(brief, trip);
-  const rows = new Map();
-  const priority = ["ON TIME", "WATCH", "DISRUPTED", "DELAYED", "CANCELED"];
-  const add = (name, status) => {
-    const title = name.replace(/\s+/g, " ").trim();
-    const key = title.toUpperCase();
-    const previous = rows.get(key);
-    if (!previous || priority.indexOf(status) > priority.indexOf(previous.status)) {
-      rows.set(key, { title, status });
-    }
-  };
-  for (const { item, tag } of entries) {
-    if (!item.affects_user || tag === "RESOLVED") continue;
-    const status = tag === "CANCELLED" ? "CANCELED"
-      : delayed.test(item.title) ? "DELAYED" : defaultStatus;
-    add(item.where?.trim() || route, status);
-  }
-  if (!rows.size) add(route, defaultStatus);
-  const departures = [...rows.values()];
-  if (brief.plan_b?.route?.trim()) {
-    departures.push({ title: brief.plan_b.route.trim(), status: "PLAN B", recommended: recommendPlan });
-  }
-  return departures;
-}
-
-function renderDepartures(brief, trip, scenario, live) {
-  const list = $("departure-rows");
-  const previous = live ? [...list.children] : [];
-  const existing = new Map(previous.map((row) => [row.dataset.key, row]));
-  let clicks = 0;
-  const rows = departureRows(brief, trip, scenario).map(({ title, status, recommended }, rowIndex) => {
-    const key = JSON.stringify([title, status === "PLAN B"]);
-    const current = existing.get(key);
-    const badge = element("span", "departure-status mono tone-" + departureStatuses[status], status);
-    badge.toggleAttribute("data-recommended", !!recommended);
-    if (current) {
-      const oldBadge = current.lastElementChild;
-      if (oldBadge.textContent !== status) {
-        badge.dataset.flipping = "";
-        oldBadge.replaceWith(badge);
-        clicks += 1;
-      } else {
-        oldBadge.toggleAttribute("data-recommended", !!recommended);
-      }
-      return current;
-    }
-    const row = element("li");
-    row.dataset.key = key;
-    const letters = element("span", "departure-letters");
-    letters.setAttribute("aria-hidden", "true");
-    const words = title.toUpperCase().normalize().split(/\s+/).map((word) => Array.from(word));
-    const animatedLetters = Math.min(words.flat().length, 40);
-    clicks += animatedLetters;
-    const stagger = Math.min(37, 720 / Math.max(1, animatedLetters - 1));
-    let characterIndex = 0;
-    for (const word of words) {
-      const wordTiles = element("span", "departure-word");
-      for (const letter of word) {
-        const tile = element("span", "departure-tile");
-        tile.dataset.letter = letter;
-        if (characterIndex < animatedLetters) {
-          tile.dataset.flipping = "";
-          const delay = Math.min(rowIndex * 65, 195) + characterIndex * stagger;
-          tile.style.setProperty("--flap-delay", `${delay}ms`);
-          tile.append(element("span"));
-        }
-        characterIndex += 1;
-        wordTiles.append(tile);
-      }
-      letters.append(wordTiles);
-    }
-    if (live) badge.dataset.flipping = "";
-    row.append(element("span", "sr-only", title), letters, badge);
-    return row;
-  });
-  if (rows.length !== previous.length || rows.some((row, i) => row !== previous[i])) {
-    list.replaceChildren(...rows);
-  }
-  departureBoard.hidden = false;
-  if (clicks) sounds.flips(clicks);
-}
-
 function scenarioAdvice(brief, offset, scenario) {
   if (!offset) return { headline: brief.headline, steps: brief.advice };
   const headline = {
@@ -638,7 +555,6 @@ function showDeparture(offset, live = false) {
   const scenario = departureScenarios.scenarios.get(offset);
   const [label, tone, word] = verdicts[scenario.status];
   const ring = $("status-ring");
-  tripBrief.dataset.verdict = scenario.status;
   if (currentScenario?.status !== scenario.status && !reducedMotion.matches) {
     borderFlash?.cancel();
     borderFlash = borderBeam.animate([{ opacity: 1 }, { opacity: .48 }], {
@@ -657,6 +573,9 @@ function showDeparture(offset, live = false) {
     const time = departureLabel(scenario.time);
     departureOffset.setAttribute("aria-valuetext", time);
     $("departure-time").value = time;
+    $("trip-copy").textContent = `${routeLabel(brief, trip)} · ${time}`;
+  } else {
+    $("trip-copy").textContent = trip;
   }
   $("plan-b").toggleAttribute("data-recommended", scenario.recommendPlan);
   $("plan-b-recommended").hidden = !scenario.recommendPlan;
@@ -664,7 +583,6 @@ function showDeparture(offset, live = false) {
   const { headline, steps } = scenarioAdvice(brief, offset, scenario);
   $("headline").textContent = headline;
   $("advice").replaceChildren(...steps.map((step) => element("li", "", step)));
-  renderDepartures(brief, trip, scenario, live);
   const selectedBrief = {
     ...brief, status: scenario.status, weather: scenario.weather, hazards: scenario.hazards, events: scenario.events,
     departure_is_night: scenario.departureIsNight,
@@ -684,6 +602,13 @@ function showDeparture(offset, live = false) {
   currentScenario = scenario;
 }
 
+function updateMapDeparture(time, offset) {
+  const label = $("map-departure");
+  label.hidden = !Number.isFinite(time);
+  label.textContent = label.hidden ? "" : `Leaving at ${departureLabel(time)}`;
+  $("map-context").hidden = !offset;
+}
+
 function renderBrief(result, trip) {
   const { brief, checked_at: checkedAt, demo_mode: demoMode } = result;
   const [time, date] = checkedAt.split(", ");
@@ -697,10 +622,15 @@ function renderBrief(result, trip) {
 
   $("demo-mode").textContent = result.demo_sample ? "Simulated trip" : "Demo mode";
   $("demo-mode").hidden = !demoMode;
+  $("result-demo").textContent = $("demo-mode").textContent;
+  $("result-demo").hidden = !demoMode && !result.demo_sample;
+  const sourceCount = result.sources.length;
+  const sourceLabel = sourceCount === 1 ? "source" : "sources";
+  const checkLabel = demoMode || result.demo_sample ? "Simulated check" : "Claude + Tavily";
+  sourceCheckLink.textContent = `${checkLabel} · ${sourceCount} ${sourceLabel} checked · ${time}`;
   $("checked-date").textContent = date || "";
   $("checked-time").textContent = time;
   $("checked-at").hidden = false;
-  $("trip-copy").textContent = trip;
   renderPlanB(brief.plan_b);
   renderTrace(result);
   const monitorChip = $("monitor");
@@ -721,6 +651,7 @@ function renderBrief(result, trip) {
     $("best-marker").style.setProperty("--best-position", (best - firstOffset) / (lastOffset - firstOffset));
   }
   showDeparture(0);
+  updateMapDeparture(currentScenario.time, 0);
   if (!result.demo_sample) {
     previousTrip = trip;
     previousDisruptions = new Set(checkedEntries.map(({ item }) => disruptionKey(item)));
@@ -738,8 +669,8 @@ async function checkTrip(trip, sample = false) {
   latestResult = null;
   resetDeepDive();
   resetGenerativeView();
-  $("brief-details").open = false;
-  generativeView.open = false;
+  sourcesDisclosure.open = false;
+  $("deep-dive").open = false;
   lastRequestedTrip = trip;
   lastRequestedSample = sample;
   tripInput.blur();
@@ -747,7 +678,6 @@ async function checkTrip(trip, sample = false) {
   $("error").hidden = true;
   $("results").hidden = true;
   $("checked-at").hidden = true;
-  departureBoard.hidden = true;
   const started = performance.now();
   loading.classList.remove("checking-complete");
   $("announcement").textContent = "Checking your trip.";
@@ -786,6 +716,7 @@ async function checkTrip(trip, sample = false) {
     verdict.focus({ preventScroll: true });
     tripOutput.scrollIntoView({ behavior: scrollBehavior() });
     signals.flyToSources(transfers, targets);
+    generateBrief();
   } catch (error) {
     loading.hidden = true;
     const response = error.cause;
@@ -845,6 +776,7 @@ $("edit-trip").addEventListener("click", (event) => {
 
 departureOffset.addEventListener("input", () => showDeparture(Number(departureOffset.value), true));
 departureOffset.addEventListener("change", () => {
+  updateMapDeparture(currentScenario.time, Number(departureOffset.value));
   $("announcement").textContent = `${departureLabel(currentScenario.time)} · ${verdict.textContent}`;
 });
 

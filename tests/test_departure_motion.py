@@ -24,7 +24,7 @@ def webkit():
 
 
 @pytest.mark.parametrize("motion", ["no-preference", "reduce"])
-def test_mobile_loading_fallback_and_departure_board(webkit, motion):
+def test_mobile_loading_fallback_and_result_order(webkit, motion):
     page = webkit.new_page(
         viewport={"width": 390, "height": 740}, is_mobile=True, has_touch=True,
         reduced_motion=motion,
@@ -35,6 +35,7 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
     ))
     page.route(f"{ORIGIN}/api/health", lambda route: route.fulfill(json={"ok": True}))
     page.route(f"{ORIGIN}/api/radar", lambda route: pending.append(route))
+    page.route(f"{ORIGIN}/api/brief-ui", lambda route: route.fulfill(status=503))
     page.route("https://esm.sh/@lottiefiles/dotlottie-web@*", lambda route: route.abort())
     response = {
         "checked_at": "7:30 AM PT",
@@ -67,6 +68,7 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
             },
         },
         "sources": [{"id": "wsf", "name": "WSF service alerts", "url": "https://wsdot.wa.gov", "ok": True}],
+        "trace": [{"tool": "submit_brief", "ms": 123, "result_count": 1}],
         "changed": [], "snapshot": {}, "first_check": True,
     }
 
@@ -98,7 +100,7 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
             "none" if motion == "reduce" else "checking-shimmer"
         )
         playwright.expect(page.locator("#signal-status")).to_be_visible()
-        playwright.expect(page.locator("#departure-board")).to_be_hidden()
+        playwright.expect(page.locator("#results")).to_be_hidden()
         page.wait_for_function("document.querySelector('#checking-time').textContent !== '0 s elapsed'")
         assert page.evaluate("document.documentElement.scrollWidth") == 390
         progress = {
@@ -120,29 +122,24 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
             body=f"event: progress\ndata: {json.dumps(progress)}\n\nevent: result\ndata: {json.dumps(response)}\n\n",
         )
 
-        board = page.locator("#departure-board")
-        playwright.expect(board).to_be_visible()
         playwright.expect(page.locator("#verdict")).to_have_text("WAIT")
         playwright.expect(page.locator("#headline")).to_have_text("Review your trip")
-        cards = page.locator("#results > section")
-        playwright.expect(cards.locator("header h2")).to_have_text(
-            ["WAIT", "Affects your trip", "What to do", "Departure board"]
-        )
+        playwright.expect(page.locator("#trip-brief #advice")).to_have_text("Check schedules.")
+        assert page.locator("#results > *").evaluate_all("nodes => nodes.map(node => node.id || node.className)") == [
+            "trip-brief", "plan-b", "explore-route", "updates frosted", "sources", "deep-dive",
+        ]
+        playwright.expect(page.locator("#departure-board, #brief-details")).to_have_count(0)
         assert page.locator("#results").evaluate("el => getComputedStyle(el).rowGap") == "16px"
         stats = page.locator(".verdict-card > #hero-stats")
-        playwright.expect(stats.locator(".stat-label")).to_have_text(
-            ["Ferries", "Transit", "Bridges & roads", "Weather"]
-        )
-        assert len(stats.evaluate("el => getComputedStyle(el).gridTemplateColumns").split()) == 2
-        playwright.expect(page.locator("#updates-list")).to_contain_text("Evening maintenance")
-        playwright.expect(page.locator("#updates-list")).not_to_contain_text("Terminal advisory")
-        playwright.expect(page.locator("#elsewhere-title")).to_have_text("Elsewhere in the region (1)")
+        playwright.expect(stats.locator("li")).to_have_text(["Ferries · 3 advisories", "46°F · Rain"])
+        playwright.expect(page.locator("#updates-list")).to_contain_text("major impact")
+        playwright.expect(page.locator("#updates-list")).not_to_contain_text("Service resumed")
+        playwright.expect(page.locator("#elsewhere-list")).to_contain_text("Evening maintenance")
+        playwright.expect(page.locator("#elsewhere-list")).to_contain_text("Terminal advisory")
+        playwright.expect(page.locator("#elsewhere-list")).to_contain_text("Service resumed")
         playwright.expect(page.locator("#elsewhere")).to_have_js_property("open", False)
-        playwright.expect(page.locator("#trip-brief #plan-b")).to_be_visible()
-        playwright.expect(page.locator("#brief-details")).to_have_js_property("open", False)
-        assert page.locator("#brief-details > :not(summary)").evaluate_all(
-            "nodes => nodes.map(node => node.id)"
-        ) == ["what-if", "deep-dive", "sources", "generative-view", "trace"]
+        playwright.expect(page.locator("#plan-b-route")).to_be_visible()
+        playwright.expect(page.locator("#plan-b-why")).to_be_hidden()
         playwright.expect(body).to_have_attribute("data-weather", "rain")
         rain = page.locator('.weather-sky[data-scene="rain"]')
         page.wait_for_function("""() => {
@@ -156,24 +153,19 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
         playwright.expect(page.locator("#signal-log li")).to_contain_text("tavily.extract")
         playwright.expect(page.locator("#source-list a")).to_have_attribute("href", "https://wsdot.wa.gov/")
         assert page.evaluate("sourceTransfers") == 1
-        assert board.locator("li .sr-only").all_text_contents() == ["Bainbridge", "Seattle", "Kingston–Edmonds"]
-        assert board.locator(".departure-status").all_text_contents() == ["CANCELED", "DELAYED", "PLAN B"]
-        first, second = board.locator(".departure-tile > span").evaluate_all("""flaps =>
-            flaps.slice(0, 2).map(el => {
-                const { delay, duration } = el.getAnimations()[0].effect.getTiming();
-                const fold = el.getAnimations()[0].effect.getKeyframes()[1].transform;
-                return { delay, duration, fold };
-            })
-        """)
-        assert first["delay"] < second["delay"]
-        assert first["fold"] == ("rotateX(-42deg)" if motion == "reduce" else "rotateX(-88deg)")
-        assert first["duration"] == (380 if motion == "reduce" else 270)
         page.wait_for_function("document.querySelector('#trip-output').getBoundingClientRect().top <= 25")
         assert page.evaluate("document.documentElement.scrollWidth") == 390
-        playwright.expect(page.locator("#sources")).to_be_hidden()
-        page.locator("#brief-details > summary").click()
-        playwright.expect(page.locator("#sources")).to_be_visible()
+        page.locator("#plan-b-details > summary").click()
+        playwright.expect(page.locator("#plan-b-why")).to_be_visible()
+        sources = page.locator("#sources")
+        playwright.expect(sources).to_have_js_property("open", False)
+        source_check = page.locator("#source-check-link")
+        playwright.expect(source_check).to_have_text("Claude + Tavily · 1 source checked · 7:30 AM PT")
+        source_check.click()
+        playwright.expect(source_check).to_have_attribute("aria-expanded", "true")
+        playwright.expect(sources.locator("summary")).to_be_focused()
         playwright.expect(page.locator("#source-list a")).to_be_visible()
+        playwright.expect(page.locator("#trace-steps")).to_contain_text("Prepared trip brief")
 
         response["brief"].update(status="clear", disruptions=[], plan_b=None)
         response["brief"]["hazards"] = [{
@@ -181,18 +173,21 @@ def test_mobile_loading_fallback_and_departure_board(webkit, motion):
             "impact": "Rough crossings", "until": None, "source_url": "https://weather.gov",
         }]
         response["brief"]["departure_is_night"] = True
+        response["sources"][0]["ok"] = False
         page.locator("#recheck").click()
-        playwright.expect(board).to_be_hidden()
+        playwright.expect(page.locator("#results")).to_be_hidden()
         page.wait_for_function("!document.querySelector('#loading').hidden")
         playwright.expect(progress_bar).to_have_js_property("value", 0)
         pending.pop().fulfill(json=response)
-        playwright.expect(board.locator(".departure-status")).to_have_text(["ON TIME"])
+        playwright.expect(page.locator("#verdict")).to_have_text("GO")
+        playwright.expect(page.locator("#source-gaps")).to_have_text("1 source was unavailable.")
+        playwright.expect(sources).to_have_js_property("open", False)
         playwright.expect(page.locator("#plan-b")).to_be_hidden()
         playwright.expect(body).to_have_attribute("data-weather", "wind")
         playwright.expect(body).to_have_attribute("data-weather-night", "")
+        page.locator("#weather-layer").scroll_into_view_if_needed()
         playwright.expect(rain).to_have_count(0)
         assert page.evaluate("document.documentElement.scrollWidth") == 390
-        assert board.locator(".sr-only").all_text_contents() == ["Bainbridge to Seattle"]
     finally:
         page.close()
 
@@ -320,6 +315,14 @@ def test_mobile_what_if_sound_and_share(webkit):
         "sources": [], "changed": [], "snapshot": {}, "first_check": True,
     }
     page.route(f"{ORIGIN}/api/radar", lambda route: route.fulfill(json=response))
+    page.route(f"{ORIGIN}/brief-ui.js", lambda route: route.fulfill(
+        content_type="text/javascript",
+        body="""export async function renderBriefUI(container, result, citations, signal, callbacks) {
+          container.textContent = "SoundMap";
+          signal.addEventListener("abort", () => container.replaceChildren());
+          callbacks.onComplete("map = SoundMap()");
+        }""",
+    ))
     page.route(f"{ORIGIN}/api/deep-dive", lambda route: route.fulfill(json={
         "bullets": [{"text": "Confirm the revised schedule.", "citations": [1]}],
         "sources": [{"number": 1, "title": "WSF", "url": "https://wsdot.wa.gov"}],
@@ -334,21 +337,19 @@ def test_mobile_what_if_sound_and_share(webkit):
         playwright.expect(page.locator("#verdict-chip")).to_have_text("Disrupted")
         slider = page.locator("#departure-offset")
         research_button = page.locator("#deep-dive-button")
-        playwright.expect(slider).to_be_hidden()
-        playwright.expect(research_button).to_be_hidden()
-        cards = page.locator("#results > section")
-        positions = cards.evaluate_all("nodes => nodes.map(el => [el.offsetTop, el.offsetHeight])")
-        page.locator("#brief-details > summary").click()
         playwright.expect(slider).to_be_visible()
-        playwright.expect(research_button).to_be_visible()
-        assert cards.evaluate_all("nodes => nodes.map(el => [el.offsetTop, el.offsetHeight])") == positions
+        playwright.expect(research_button).to_be_hidden()
+        playwright.expect(page.locator("#generative-content")).to_have_text("SoundMap")
+        playwright.expect(page.locator("#generative-program > summary")).to_be_visible()
+        playwright.expect(page.locator("#generative-program")).to_have_js_property("open", False)
+        playwright.expect(page.locator("#map-departure")).to_contain_text("7:55 AM")
+        playwright.expect(page.locator("#plan-b-leave-by")).to_have_text("Leave by 8:10 a.m. PT")
         playwright.expect(page.locator("body")).to_have_attribute("data-weather", "wind")
         playwright.expect(page.locator("body")).to_have_attribute("data-weather-night", "")
         playwright.expect(page.locator("#status-ring")).to_be_visible()
         playwright.expect(page.locator("#plan-b-recommended")).to_be_visible()
         assert page.locator("#status-ring").evaluate("(el) => el.style.getPropertyValue('--ring-fill')") == "36"
         assert page.evaluate("effects.notes.slice(0, 2)") == [98, 130.8]
-        assert page.evaluate("effects.notes.includes(460) && effects.notes.includes(523.3)")
         assert page.evaluate("effects.vibration") == [[35, 55, 35]]
         assert "8:40 AM" in page.locator("#best-departure").inner_text()
         playwright.expect(page.locator("#best-marker")).to_be_visible()
@@ -357,7 +358,9 @@ def test_mobile_what_if_sound_and_share(webkit):
         slider.press("ArrowRight")
         playwright.expect(page.locator("#verdict-chip")).to_have_text("Watch")
         playwright.expect(page.locator("#verdict")).to_have_text("CAUTION")
-        playwright.expect(page.locator(".departure-status")).to_have_text(["WATCH", "PLAN B"])
+        playwright.expect(page.locator("#map-departure")).to_contain_text("8:10 AM")
+        playwright.expect(page.locator("#map-context")).to_be_visible()
+        playwright.expect(page.locator("#trip-copy")).to_contain_text("8:10 AM")
         playwright.expect(page.locator("#plan-b-recommended")).to_be_visible()
         playwright.expect(page.locator(".weather-summary")).to_have_text("Mostly cloudy")
         playwright.expect(page.locator("body")).to_have_attribute("data-weather", "overcast")
@@ -369,11 +372,14 @@ def test_mobile_what_if_sound_and_share(webkit):
         slider.press("ArrowRight")
         playwright.expect(page.locator("#verdict-chip")).to_have_text("Clear")
         playwright.expect(page.locator("#verdict")).to_have_text("GO")
-        playwright.expect(page.locator(".departure-status")).to_have_text(["ON TIME", "PLAN B"])
+        playwright.expect(page.locator("#map-departure")).to_contain_text("8:40 AM")
         playwright.expect(page.locator(".event-row")).to_have_count(0)
         assert "8:40 AM" in slider.get_attribute("aria-valuetext")
         assert page.evaluate("document.documentElement.scrollWidth") == 390
         assert [url for url in requests if "/api/" in url] == [f"{ORIGIN}/api/health", f"{ORIGIN}/api/radar"]
+        page.locator("#deep-dive > summary").click()
+        playwright.expect(research_button).to_be_visible()
+        assert not any(url.endswith("/api/deep-dive") for url in requests)
         research_button.click()
         playwright.expect(page.locator("#deep-dive-status")).to_have_text("Deep dive complete.")
         playwright.expect(page.locator("#deep-dive-findings")).to_contain_text("Confirm the revised schedule.")

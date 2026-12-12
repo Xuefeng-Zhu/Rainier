@@ -229,7 +229,8 @@
         </div>
 
         <div id="results" hidden>
-          <section class="verdict-card frosted" aria-labelledby="verdict">
+          <section id="trip-brief" class="verdict-card journey frosted" aria-labelledby="verdict">
+            <span class="border-beam" aria-hidden="true"></span>
             <header class="result-card-header">
               <p id="trip-copy" class="trip-copy card-label"></p>
               <div class="verdict-heading">
@@ -241,7 +242,73 @@
               </div>
             </header>
             <p id="headline" class="crossing-headline"></p>
+            <ul id="advice" class="advice" aria-label="What to do"></ul>
             <ul id="hero-stats" aria-label="Trip conditions" hidden></ul>
+            <p id="result-demo" class="badge tone-warn" hidden></p>
+            <p id="source-gaps" class="monitor tone-warn" hidden></p>
+            <button id="source-check-link" type="button" aria-controls="sources" aria-expanded="false"></button>
+            <div class="journey-actions">
+              <button id="recheck" type="button">Recheck</button>
+              <button id="share-brief" type="button">Share</button>
+              <a href="#trip" id="edit-trip">Edit trip</a>
+            </div>
+            <p id="share-status" class="sr-only" role="status"></p>
+          </section>
+
+          <section id="plan-b" class="plan-b frosted" aria-labelledby="plan-b-title" hidden>
+            <header class="result-card-header">
+              <div class="plan-b-heading">
+                <p id="plan-b-title" class="card-label">Plan B</p>
+                <span id="plan-b-recommended" class="badge tone-warn" hidden>Recommended</span>
+              </div>
+              <h2 id="plan-b-route"></h2>
+            </header>
+            <p id="plan-b-leave-by" class="badge tone-warn" hidden></p>
+            <details id="plan-b-details">
+              <summary>Alternate route details <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg></summary>
+              <p id="plan-b-why"></p>
+              <ol id="plan-b-steps" class="advice"></ol>
+              <ul id="plan-b-sources" aria-label="Plan B sources" hidden></ul>
+            </details>
+          </section>
+
+          <section id="explore-route" class="frosted" aria-labelledby="explore-route-title">
+            <header class="result-card-header">
+              <p class="card-label">Departure comparison</p>
+              <h2 id="explore-route-title" tabindex="-1">Explore your route</h2>
+            </header>
+            <section id="what-if" class="what-if" aria-labelledby="what-if-title" hidden>
+              <div class="what-if-heading">
+                <h2 id="what-if-title" class="card-label"><label for="departure-offset">What if you leave at</label></h2>
+                <span id="verdict-chip" class="badge"></span>
+              </div>
+              <output id="departure-time" for="departure-offset" aria-live="off"></output>
+              <div class="departure-slider">
+                <input id="departure-offset" type="range" min="-120" max="240" step="15" value="0"
+                       aria-describedby="best-time what-if-note">
+                <span id="best-marker" aria-hidden="true"></span>
+              </div>
+              <div class="departure-offsets mono" aria-hidden="true"><span>−2 hr</span><span>+4 hr</span></div>
+              <p id="best-time"><span aria-hidden="true">◆</span> Best estimated departure <strong id="best-departure"></strong></p>
+              <p id="what-if-note">Estimate from this trip check. Confirm schedules before leaving.</p>
+            </section>
+            <div id="generative-view" class="generative-view">
+              <div class="generative-body">
+                <header class="map-heading">
+                  <h3 class="card-label">Trip map</h3>
+                  <p id="map-departure" class="mono" hidden></p>
+                </header>
+                <p id="map-context" hidden>The map and its follow-ups use the original trip check.</p>
+                <p id="generative-status" hidden></p>
+                <p id="generative-announcement" class="sr-only" role="status"></p>
+                <button id="generative-retry" class="secondary" type="button" hidden>Retry map</button>
+                <div id="generative-content"></div>
+                <details id="generative-program" hidden>
+                  <summary>How this was built</summary>
+                  <pre></pre>
+                </details>
+              </div>
+            </div>
           </section>
 
           <section class="updates frosted" aria-labelledby="updates-title">
@@ -262,116 +329,42 @@
             </details>
           </section>
 
-          <section id="trip-brief" class="journey frosted" aria-labelledby="journey-title">
-            <span class="border-beam" aria-hidden="true"></span>
-            <header class="result-card-header">
-              <p class="card-label">Guidance</p>
-              <h2 id="journey-title">What to do</h2>
-            </header>
-            <ul id="advice" class="advice"></ul>
-            <section id="plan-b" class="plan-b" aria-labelledby="plan-b-title" hidden>
-              <div class="plan-b-heading">
-                <h3 id="plan-b-title" class="card-label">Plan B</h3>
-                <span id="plan-b-recommended" class="badge tone-warn" hidden>Recommended</span>
-              </div>
-              <p id="plan-b-route" class="crossing-headline"></p>
-              <p id="plan-b-why"></p>
-              <p id="plan-b-leave-by" class="badge tone-warn" hidden></p>
-              <ol id="plan-b-steps" class="advice"></ol>
-              <ul id="plan-b-sources" aria-label="Plan B sources" hidden></ul>
-            </section>
-
-            <div class="journey-actions">
-              <a href="#trip" id="edit-trip">Edit trip</a>
-              <button id="recheck" type="button">Recheck</button>
-              <button id="share-brief" type="button">Share</button>
-            </div>
-            <p id="share-status" class="sr-only" role="status"></p>
-          </section>
-
-          <section id="departure-board" class="departure-board frosted" aria-labelledby="departure-title" hidden>
-            <header class="result-card-header">
-              <p class="card-label">Service status</p>
-              <h2 id="departure-title">Departure board</h2>
-            </header>
-            <ul id="departure-rows" role="list"></ul>
-          </section>
-
-          <details id="brief-details" class="brief-details frosted">
-            <summary class="card-label">
-              More
+          <details id="sources" class="result-disclosure frosted">
+            <summary>
+              <span class="result-card-header">
+                <span class="card-label">Evidence</span>
+                <span class="result-card-title">Sources &amp; checks</span>
+              </span>
               <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
             </summary>
-            <section id="what-if" class="what-if frosted" aria-labelledby="what-if-title" hidden>
-              <div class="what-if-heading">
-                <h2 id="what-if-title" class="card-label"><label for="departure-offset">What if you leave at</label></h2>
-                <span id="verdict-chip" class="badge"></span>
-              </div>
-              <output id="departure-time" for="departure-offset" aria-live="off"></output>
-              <div class="departure-slider">
-                <input id="departure-offset" type="range" min="-120" max="240" step="15" value="0"
-                       aria-describedby="best-time what-if-note">
-                <span id="best-marker" aria-hidden="true"></span>
-              </div>
-              <div class="departure-offsets mono" aria-hidden="true"><span>−2 hr</span><span>+4 hr</span></div>
-              <p id="best-time"><span aria-hidden="true">◆</span> Best time to leave <strong id="best-departure"></strong></p>
-              <p id="what-if-note">Estimate from this trip check. Confirm schedules before leaving.</p>
-            </section>
+            <div class="result-disclosure-body">
+              <ul id="source-list" class="source-list" aria-label="Source availability"></ul>
+              <p id="source-empty" class="monitor" hidden>No source availability was reported.</p>
+              <section id="trace" aria-labelledby="trace-title" hidden>
+                <h3 id="trace-title" class="card-label">Completed checks</h3>
+                <p id="trace-summary"></p>
+                <div id="trace-capabilities" class="tavily-badges" aria-label="Tavily capabilities"></div>
+                <ol id="trace-steps" class="timeline"></ol>
+                <p id="monitor" class="monitor" hidden></p>
+                <ul id="monitor-sources" class="source-list" aria-label="Monitor source changes" hidden></ul>
+              </section>
+            </div>
+          </details>
 
-            <section id="deep-dive" class="deep-dive frosted" aria-labelledby="deep-dive-title">
-              <h2 id="deep-dive-title" class="card-label">Deep dive</h2>
+          <details id="deep-dive" class="deep-dive result-disclosure frosted">
+            <summary>
+              <span class="result-card-header">
+                <span class="card-label">Tavily Research</span>
+                <span id="deep-dive-title" class="result-card-title">Deep dive</span>
+              </span>
+              <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
+            </summary>
+            <div class="result-disclosure-body">
               <button id="deep-dive-button" class="secondary" type="button">Run Tavily Research</button>
               <p id="deep-dive-status" role="status"></p>
               <ul id="deep-dive-findings" class="deep-dive-findings" aria-label="Deep dive findings" hidden></ul>
               <div id="deep-dive-report" hidden></div>
-            </section>
-
-            <details id="sources" class="disclosure-panel" hidden>
-              <summary>
-                <span class="summary-label">
-                  <svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>
-                  Sources checked
-                </span>
-                <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
-              </summary>
-              <p id="source-gaps" class="monitor" hidden></p>
-              <ul id="source-list" class="source-list"></ul>
-            </details>
-            <details id="generative-view" class="generative-view frosted">
-              <summary>
-                <span class="summary-label">
-                  <svg class="icon" aria-hidden="true"><use href="#icon-spark"></use></svg>
-                  Generative view
-                </span>
-                <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
-              </summary>
-              <div class="generative-body">
-                <p id="generative-status" hidden></p>
-                <p id="generative-announcement" class="sr-only" role="status"></p>
-                <button id="generative-retry" class="secondary" type="button" hidden>Retry Generative view</button>
-                <div id="generative-content"></div>
-                <details id="generative-program" hidden>
-                  <summary>How this was built</summary>
-                  <pre></pre>
-                </details>
-              </div>
-            </details>
-            <details id="trace" class="disclosure-panel" hidden>
-              <summary>
-                <span class="summary-label">
-                  <svg class="icon" aria-hidden="true"><use href="#icon-trace"></use></svg>
-                  <span>
-                    <span>Completed checks</span>
-                    <span id="trace-summary"></span>
-                    <span id="trace-capabilities" class="tavily-badges" aria-label="Tavily capabilities"></span>
-                  </span>
-                </span>
-                <svg class="icon chevron" aria-hidden="true"><use href="#icon-chevron"></use></svg>
-              </summary>
-              <p id="monitor" class="monitor" hidden></p>
-              <ol id="trace-steps" class="timeline"></ol>
-              <ul id="monitor-sources" class="source-list" aria-label="Monitor source changes" hidden></ul>
-            </details>
+            </div>
           </details>
         </div>
 

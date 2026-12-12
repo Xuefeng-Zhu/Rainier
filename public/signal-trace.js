@@ -150,13 +150,12 @@ export function createSignalTrace(element, safeUrl) {
   }
 
   function flyToSources(transfers, targets) {
-    const summary = document.querySelector("#sources summary");
-    const more = summary.closest("#brief-details");
+    const disclosure = document.getElementById("sources");
+    const summary = disclosure.querySelector("summary");
     for (const { id, source, rect, left } of transfers) {
       const target = targets.get(id)?.get(source.url);
       if (!target) continue;
-      const destination = !more.open ? more.querySelector("summary")
-        : summary.parentElement.open ? target : summary;
+      const destination = disclosure.open ? target : summary;
       const end = destination.getBoundingClientRect();
       const card = source.card.cloneNode(true);
       card.classList.add("signal-transfer");
