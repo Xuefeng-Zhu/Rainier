@@ -238,6 +238,38 @@ strong, b { font-weight: 600; }
   border-radius: 16px;
 }
 .journey { padding: 17px 17px 13px; overflow-wrap: anywhere; }
+#trip-brief {
+  position: relative;
+  --beam-color: var(--palette-detail);
+  border-color: color-mix(in srgb, var(--beam-color) 50%, var(--rule));
+}
+#trip-brief[data-verdict="watch"] { --beam-color: var(--route-light); }
+#trip-brief[data-verdict="disrupted"] { --beam-color: color-mix(in srgb, var(--cancel) 80%, var(--route-light)); }
+@property --border-beam-angle {
+  syntax: "<angle>";
+  initial-value: 45deg;
+  inherits: false;
+}
+.border-beam {
+  position: absolute;
+  inset: -1px;
+  padding: 2px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: .48;
+}
+@supports (mask-composite: exclude) {
+  @media (prefers-reduced-motion: no-preference) {
+    .border-beam {
+      background: conic-gradient(from var(--border-beam-angle, 45deg), transparent 0 77%,
+        var(--beam-color) 91%, var(--palette-ink) 95%, transparent 100%);
+      mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      mask-composite: exclude;
+      animation: border-beam-orbit 5s linear infinite;
+    }
+  }
+}
+@keyframes border-beam-orbit { to { --border-beam-angle: 405deg; } }
 .journey h2 { color: var(--accent); font-size: .76rem; }
 .crossing-headline { margin-top: 7px; font-size: clamp(1.2rem, 3.4vw, 1.55rem); line-height: 1.22; }
 .advice { margin-top: 7px; color: var(--muted); font-size: .94rem; line-height: 1.5; }
@@ -811,6 +843,10 @@ details[open] > summary > .chevron { transform: rotate(180deg); }
 .trip-form { padding: 15px; }
 #results, .feedback { margin-top: 14px; }
 .stats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+number-ticker { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ticker-display { display: inline-grid; }
+.ticker-display > span, .ticker-display::after { grid-area: 1 / 1; }
+.ticker-display::after { content: attr(data-final); visibility: hidden; }
 .stat {
   padding: 5px 9px;
   border: 1px solid #daeaff29;

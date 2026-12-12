@@ -12,6 +12,7 @@ import { z } from "https://esm.sh/zod@4.1.12/v4?target=es2022";
 import { SoundMapView } from "./sound-map.js";
 import { hazardCard, weatherStrip } from "./weather.js";
 import { eventCard } from "./events.js";
+import "./number-ticker.js";
 
 const verdicts = {
   clear: ["Clear", "ok"], watch: ["Watch", "warn"], disrupted: ["Disrupted", "cancel"],
@@ -128,25 +129,6 @@ const BriefAction = defineAction({
   params: z.object({ kind: z.enum(Object.keys(actionLabels)), index: z.number().int().min(0).max(11) }),
 });
 
-// Counts the ring readout up from 0 on mount; skipped entirely under reduced motion.
-function CountUp({ to, total }) {
-  const [value, setValue] = useState(to);
-  useEffect(() => {
-    if (!to || matchMedia("(prefers-reduced-motion: reduce)").matches) { setValue(to); return undefined; }
-    let frame;
-    const start = performance.now();
-    const step = (now) => {
-      const t = Math.min(1, (now - start - 250) / 700);
-      setValue(Math.round(to * (1 - (1 - Math.max(0, t)) ** 3)));
-      if (t < 1) frame = requestAnimationFrame(step);
-    };
-    setValue(0);
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [to]);
-  return `${value}/${total}`;
-}
-
 function CoverageRing({ feeds, available, streaming, onClick }) {
   return h("button", { type: "button", className: "generated-gauge", onClick, "aria-disabled": streaming,
     "aria-label": `View sources. ${available} of ${feeds.length} official pages available` },
@@ -155,7 +137,7 @@ function CoverageRing({ feeds, available, streaming, onClick }) {
         className: ok ? "coverage-available" : "coverage-missing", strokeDasharray: "20 80",
         transform: `rotate(${-81 + 90 * i} 80 80)` }))),
     h("span", { className: "generated-gauge-readout", "aria-hidden": true },
-      h("strong", { className: "generated-coverage-number" }, h(CountUp, { to: available, total: feeds.length })),
+      h("strong", { className: "generated-coverage-number" }, h("number-ticker", { value: available }), "/", feeds.length),
       h("span", { className: "mono" }, "Official pages")));
 }
 
@@ -232,7 +214,9 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
         h("div", { className: "generated-meta" },
           h("span", { className: "mono" }, label(item.when, 100),
             offset !== null && h("span", { className: "generated-offset" },
-              offset === 0 ? "Departure time" : `${offset > 0 ? "+" : "−"}${Math.abs(offset)} min`)),
+              offset === 0 ? "Departure time" : [
+                offset > 0 ? "+" : "−", h("number-ticker", { key: "minutes", value: Math.abs(offset) }), " min",
+              ])),
           chip(item.affects_user ? "On route" : "Elsewhere", item.affects_user ? itemTone : "info")),
         h("strong", null, label(item.title, 130)),
         item.summary !== item.title && h("p", null, label(item.summary, 220)),
@@ -272,7 +256,7 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
                 key: severity, className: "tone-" + severityLevels[severity][1],
                 style: { flexBasis: `${100 * count / maximum}%` },
               })))),
-          h("span", { className: "generated-bar-count" }, total),
+          h("span", { className: "generated-bar-count" }, h("number-ticker", { value: total })),
           total > 0 && h("span", { className: "sr-only" },
             levels.filter(({ count }) => count).map(({ count, severity }) => `${count} ${severity}`).join(", "))))));
   });
@@ -317,7 +301,8 @@ function briefLibrary({ brief, sources = [], trip = "", snapshot = {}, demo_samp
       if (!feedUrls.has(url) && !extra.has(url)) extra.set(url, "Plan B source");
     }
     return panel("generated-sources", "Sources",
-      feeds.length > 0 && h("p", { className: "generated-caption" }, `${live} of ${feeds.length} checks available`),
+      feeds.length > 0 && h("p", { className: "generated-caption" },
+        h("number-ticker", { value: live }), " of ", feeds.length, " checks available"),
       h("ul", { className: "generated-source-grid" },
         feeds.map((source) => {
           const [state, sourceTone] = source.ok ? ["Available", "ok"]

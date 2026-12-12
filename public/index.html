@@ -152,7 +152,6 @@
           <path d="M432 80h23l-6-7h-11Zm7 7h9v7h-9z" fill="var(--route-light)"/>
         </svg>
           <div class="signal-scope">
-            <div id="signal-paths" aria-hidden="true"></div>
             <div class="signal-icons">
               <span id="signal-tavily" class="signal-icon" role="img" aria-label="Tavily" title="Tavily" hidden>
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
@@ -170,6 +169,55 @@
         <p id="checking-time" aria-hidden="true">0 s elapsed</p>
         <section class="signal-trace" aria-label="Live tool activity">
           <p id="signal-status" role="status">Waiting for tool activity…</p>
+          <svg id="signal-paths" viewBox="0 0 360 66" aria-hidden="true">
+            <defs>
+              <linearGradient id="signal-pulse" x1="-.34" x2="0">
+                <stop stop-color="var(--palette-detail)" stop-opacity="0"/>
+                <stop offset=".68" stop-color="var(--palette-detail)"/>
+                <stop offset=".9" stop-color="var(--route-light)"/>
+                <stop offset="1" stop-color="var(--route-light)" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="signal-pulse-sources" href="#signal-pulse">
+                <animateTransform attributeName="gradientTransform" type="translate" from="0" to="1.34" begin="indefinite" dur=".28s"/>
+              </linearGradient>
+              <linearGradient id="signal-pulse-tavily" href="#signal-pulse">
+                <animateTransform attributeName="gradientTransform" type="translate" from="0" to="1.34" begin="indefinite" dur=".28s"/>
+              </linearGradient>
+              <linearGradient id="signal-pulse-brief" href="#signal-pulse">
+                <animateTransform attributeName="gradientTransform" type="translate" from="0" to="1.34" begin="indefinite" dur=".28s"/>
+              </linearGradient>
+              <g id="signal-from-sources">
+                <path d="M28 10C62 10 69 27 105 27"/>
+                <path d="M28 26C63 41 74 16 105 27"/>
+                <path d="M28 42C62 42 69 27 105 27"/>
+              </g>
+              <path id="signal-from-tavily" d="M117 25C149 4 178 4 213 25"/>
+              <path id="signal-from-claude" d="M225 29C256 49 292 49 323 29"/>
+            </defs>
+            <g data-signal-stage="sources">
+              <use class="signal-track" href="#signal-from-sources"/>
+              <use class="signal-pulse" href="#signal-from-sources" stroke="url(#signal-pulse-sources)"/>
+              <circle cx="24" cy="10" r="3"/>
+              <circle cx="24" cy="26" r="3"/>
+              <circle cx="24" cy="42" r="3"/>
+              <text x="24" y="61">Sources</text>
+            </g>
+            <g data-signal-stage="tavily">
+              <use class="signal-track" href="#signal-from-tavily"/>
+              <use class="signal-pulse" href="#signal-from-tavily" stroke="url(#signal-pulse-tavily)"/>
+              <circle cx="111" cy="27" r="6"/>
+              <text x="111" y="61">Tavily</text>
+            </g>
+            <g data-signal-stage="brief">
+              <use class="signal-track" href="#signal-from-claude"/>
+              <use class="signal-pulse" href="#signal-from-claude" stroke="url(#signal-pulse-brief)"/>
+              <circle cx="219" cy="27" r="6"/>
+              <circle cx="329" cy="27" r="6"/>
+              <text id="signal-writer" x="219" y="61">Claude</text>
+              <text x="329" y="61">Brief</text>
+            </g>
+          </svg>
+          <span id="signal-capabilities" class="tavily-badges" aria-label="Tavily capabilities"></span>
           <ol id="signal-log" aria-label="Tool steps"></ol>
         </section>
       </div>
@@ -206,7 +254,8 @@
         <button id="demo-trip" class="secondary" type="button" hidden>Try a simulated disruption</button>
       </form>
       <div id="results" hidden>
-        <section class="journey frosted" aria-labelledby="journey-title">
+        <section id="trip-brief" class="journey frosted" aria-labelledby="journey-title">
+          <span class="border-beam" aria-hidden="true"></span>
           <h2 id="journey-title">What to do</h2>
           <p id="headline" class="crossing-headline"></p>
           <ul id="advice" class="advice"></ul>

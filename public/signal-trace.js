@@ -1,5 +1,3 @@
-import { mapPlaces, places } from "./sound-geometry.js";
-
 export function addTavilyBadge(container, name, simulated) {
   const label = simulated ? `${name} (demo)` : name;
   if ([...container.children].some((badge) => badge.textContent === label)) return;
@@ -43,28 +41,45 @@ export function createSignalTrace(element, safeUrl) {
   const paths = document.getElementById("signal-paths");
   const node = document.getElementById("signal-node");
   const nodeLabel = document.getElementById("signal-node-label");
+  const writer = document.getElementById("signal-writer");
   const tavily = document.getElementById("signal-tavily");
   const status = document.getElementById("signal-status");
-  const ferry = document.getElementById("sailing-ferry");
+  const capabilityBadges = document.getElementById("signal-capabilities");
+  const stages = Array.from(paths.querySelectorAll("[data-signal-stage]"), (track) => ({
+    track,
+    pulse: paths.querySelector(`#signal-pulse-${track.dataset.signalStage} animateTransform`),
+  }));
+  const [fromSources, fromTavily, toBrief] = stages;
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const sources = new Map();
   const capabilities = new Set();
-  let route = [];
+
+  function fire({ track, pulse }, delay = 0) {
+    track.setAttribute("data-reached", "");
+    if (!motion.matches) pulse?.beginElementAt?.(delay);
+  }
+
+  function finishBeam(demo) {
+    writer.textContent = demo ? "Demo" : "Claude";
+    if (!toBrief.track.hasAttribute("data-reached")) fire(toBrief);
+  }
 
   function labelWriter(demo) {
     nodeLabel.textContent = demo ? "Preparing your demo brief" : "Claude is writing your brief";
   }
 
-  function reset(trip, sample, demo) {
-    route = mapPlaces(trip);
+  function reset(sample, demo) {
     sources.clear();
-    paths.replaceChildren();
+    for (const { track } of stages) track.removeAttribute("data-reached");
     log.replaceChildren();
     capabilities.clear();
     tavily.hidden = true;
     node.removeAttribute("data-complete");
     node.closest(".signal-scope").hidden = sample;
+    capabilityBadges.replaceChildren();
     status.closest(".signal-trace").hidden = sample;
     labelWriter(demo);
+    writer.textContent = demo ? "Demo" : "Claude";
     status.textContent = "Waiting for tool activity…";
   }
 
@@ -72,6 +87,7 @@ export function createSignalTrace(element, safeUrl) {
     const capability = { "tavily.search": "Search", "tavily.extract": "Extract" }[step.tool];
     if (capability) {
       capabilities.add(capability);
+      addTavilyBadge(capabilityBadges, capability, step.simulated);
       const label = `Tavily ${[...capabilities].join(" and ")}${step.simulated ? " (demo)" : ""}`;
       tavily.setAttribute("aria-label", label);
       tavily.title = label;
@@ -101,31 +117,18 @@ export function createSignalTrace(element, safeUrl) {
 
     labelWriter(step.simulated);
     status.textContent = `${label} · ${step.context}`;
-    const bounds = paths.getBoundingClientRect();
-    const target = node.getBoundingClientRect();
-    const boat = ferry.getBoundingClientRect();
-    const stops = mapPlaces(detail + " " + step.context);
-    if (!stops.length && source && !source.domain.startsWith("wsdot.com")) stops.push(...route);
-    const [mapX, mapY] = places[stops[0]] || [];
-    const x = mapX ? bounds.width * (.18 + .54 * mapX / 480) : boat.x + boat.width / 2 - bounds.x;
-    const y = mapY ? bounds.height * (.46 + .35 * mapY / 398) : boat.y + boat.height / 2 - bounds.y;
-    const slot = paths.childElementCount % 5;
-    const startY = y + slot * 3;
-    const dx = target.x + target.width / 2 - bounds.x - x;
-    const dy = target.y + target.height / 2 - bounds.y - startY;
-    const beam = element("div", "signal-beam");
-    beam.style.left = `${x}px`;
-    beam.style.top = `${startY}px`;
-    beam.style.width = `${Math.hypot(dx, dy)}px`;
-    beam.style.setProperty("--signal-angle", `${Math.atan2(dy, dx)}rad`);
-    beam.style.setProperty("--signal-delay", `${slot * 38}ms`);
-    paths.append(beam);
-    beam.addEventListener("animationend", () => beam.remove(), { once: true });
+    if (capability) {
+      fire(fromSources);
+      fire(fromTavily, .14);
+    } else if (step.tool === "claude tool_use" && step.context === "submit_brief") {
+      finishBeam(step.simulated);
+    }
     log.append(card);
     log.scrollLeft = log.scrollWidth;
   }
 
-  function complete() {
+  function complete(demo) {
+    finishBeam(demo);
     node.dataset.complete = "";
     nodeLabel.textContent = "Your brief is ready";
   }
