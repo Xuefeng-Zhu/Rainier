@@ -34,7 +34,7 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
         path=PUBLIC / (route.request.url.removeprefix(ORIGIN).strip("/") or "index.html"),
     ))
     page.route(f"{ORIGIN}/api/health", lambda route: route.fulfill(json={"ok": True}))
-    page.route(f"{ORIGIN}/api/radar", pending.append)
+    page.route(f"{ORIGIN}/api/radar", lambda route: pending.append(route))
     response = {
         "checked_at": "7:30 AM PT",
         "brief": {
@@ -71,19 +71,17 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
         page.goto(ORIGIN)
         body = page.locator("body")
         playwright.expect(body).to_have_attribute("data-weather", "overcast")
-        playwright.expect(page.get_by_role("heading", name="Rainier")).to_be_visible()
-        playwright.expect(page.get_by_text("Is the mountain out for your commute?", exact=True)).to_be_visible()
-        boats = page.locator(".opening-ferry")
-        playwright.expect(boats).to_have_count(5)
-        boat = boats.first
-        before = boat.evaluate("(boat) => boat.getBoundingClientRect().x")
-        page.wait_for_function("""(before) =>
-            Math.abs(document.querySelector('.opening-ferry').getBoundingClientRect().x - before) > 1
-        """, arg=before)
+        playwright.expect(page.get_by_role("heading", name="Is the mountain out for your commute?")).to_be_visible()
+        playwright.expect(page.locator("#opening-chart")).to_be_hidden()
+        playwright.expect(page.locator("#weather-scene")).to_be_hidden()
+        hero = page.locator(".cinematic-hero")
+        assert hero.bounding_box()["height"] == 740
+        assert page.locator(".hero-image").evaluate("el => getComputedStyle(el).animationName") == (
+            "none" if motion == "reduce" else "rainier-pan"
+        )
         assert page.evaluate("document.documentElement.scrollWidth") == 390
         page.locator("#trip").fill("Bainbridge to Seattle, 7:55 am")
         page.locator("#submit").click()
-        playwright.expect(page.locator('[data-route="bainbridge-seattle"]')).to_have_attribute("data-active", "")
         playwright.expect(page.locator(".sailing-scene")).to_be_visible()
         playwright.expect(page.locator("#departure-board")).to_be_hidden()
         page.evaluate("""() => {
@@ -112,6 +110,9 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
 
         board = page.locator("#departure-board")
         playwright.expect(board).to_be_visible()
+        playwright.expect(page.locator("#verdict")).to_have_text("WAIT")
+        playwright.expect(page.locator("#headline")).to_have_text("Review your trip")
+        playwright.expect(page.locator(".stat-label")).to_have_text(["Ferries", "Transit", "Bridges & roads", "Weather"])
         playwright.expect(body).to_have_attribute("data-weather", "rain")
         rain = page.locator('.weather-sky[data-scene="rain"]')
         page.wait_for_function("""() => {
@@ -137,6 +138,7 @@ def test_mobile_sailing_and_departure_board(webkit, motion):
         assert first["delay"] < second["delay"]
         assert first["fold"] == ("rotateX(-42deg)" if motion == "reduce" else "rotateX(-88deg)")
         assert first["duration"] == (380 if motion == "reduce" else 270)
+        page.wait_for_function("document.querySelector('#trip-output').getBoundingClientRect().top <= 25")
         assert page.evaluate("document.documentElement.scrollWidth") == 390
 
         response["brief"].update(status="clear", disruptions=[], plan_b=None)
@@ -304,6 +306,7 @@ def test_mobile_what_if_sound_and_share(webkit):
         assert [slider.get_attribute(key) for key in ("min", "max", "step")] == ["-120", "240", "15"]
         slider.press("ArrowRight")
         playwright.expect(page.locator("#verdict-chip")).to_have_text("Watch")
+        playwright.expect(page.locator("#verdict")).to_have_text("CAUTION")
         playwright.expect(page.locator(".departure-status")).to_have_text(["WATCH", "PLAN B"])
         playwright.expect(page.locator("#plan-b-recommended")).to_be_visible()
         playwright.expect(page.locator(".weather-summary")).to_have_text("Mostly cloudy")
@@ -315,6 +318,7 @@ def test_mobile_what_if_sound_and_share(webkit):
         playwright.expect(page.locator("#plan-b-recommended")).to_be_hidden()
         slider.press("ArrowRight")
         playwright.expect(page.locator("#verdict-chip")).to_have_text("Clear")
+        playwright.expect(page.locator("#verdict")).to_have_text("GO")
         playwright.expect(page.locator(".departure-status")).to_have_text(["ON TIME", "PLAN B"])
         playwright.expect(page.locator(".event-row")).to_have_count(0)
         assert "8:40 AM" in slider.get_attribute("aria-valuetext")

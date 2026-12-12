@@ -1,6 +1,5 @@
 import { renderConditions } from "./weather.js";
 import { createWeatherScene } from "./weather-scene.js";
-import { mountLanding } from "./landing.js";
 import { addTavilyBadge, createSignalTrace, readTripResponse } from "./signal-trace.js";
 import { createDepartureScenarios, departureLabel, firstOffset, lastOffset, statusLabels } from "./what-if.js";
 import { setupSoundEffects } from "./sound-effects.js";
@@ -20,26 +19,32 @@ const generativeStatus = $("generative-status");
 const generativeContent = $("generative-content");
 const generativeRetry = $("generative-retry");
 const verdict = $("verdict");
-const hero = verdict.closest(".hero");
+const verdictCard = verdict.closest(".verdict-card");
+const tripOutput = $("trip-output");
 const loading = $("loading");
 const ferry = $("sailing-ferry");
 const departureBoard = $("departure-board");
 const generativeProgram = $("generative-program");
 const generativeAnnouncement = $("generative-announcement");
 const showTripWeather = createWeatherScene($("weather-scene"));
-const pushIn = mountLanding(document.querySelector(".screen"));
 const signals = createSignalTrace(element, safeUrl);
 const departureOffset = $("departure-offset");
 const sounds = setupSoundEffects($("sound-toggle"));
 const tripBrief = $("trip-brief");
 const borderBeam = tripBrief.querySelector(".border-beam");
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const scrollBehavior = () => reducedMotion.matches ? "instant" : "smooth";
 
 const verdicts = {
-  clear: ["Clear", "ok"],
-  watch: ["Watch", "warn"],
-  disrupted: ["Disrupted", "cancel"],
+  clear: ["Clear", "ok", "GO"],
+  watch: ["Watch", "warn", "CAUTION"],
+  disrupted: ["Disrupted", "cancel", "WAIT"],
 };
+const transportStats = [
+  ["Ferries", ["ferry"]],
+  ["Transit", ["bus", "rail"]],
+  ["Bridges & roads", ["bridge", "road"]],
+];
 const alertStyles = {
   NEW: ["warn", "works"],
   CANCELLED: ["cancel", "cancel"],
@@ -267,15 +272,16 @@ function alertRow(tag, title, details, iconName) {
   return row;
 }
 
-function renderUpdates(result, entries, liveDeparture) {
-  const { brief, changed, first_check: firstCheck, sources } = result;
+function renderUpdates(brief, sources, entries) {
   const sourceNames = new Map(sources.map((source) => [source.id, source.name]));
   const onRoute = ({ item, tag }) => item.affects_user || tag === "NEW";
   const buildRow = ({ item, tag }, compact) => {
     const details = element("div", "alert-meta");
     const source = element("p");
     const mode = item.mode[0].toUpperCase() + item.mode.slice(1);
-    source.append(mode + " · ", sourceLink(item.source_url, sourceNames.get(item.source_id) || "Source"));
+    const citation = sourceLink(item.source_url, sourceNames.get(item.source_id) || "Source");
+    citation.classList.add("source-badge");
+    source.append(mode + " · ", citation);
     if (item.affects_user) source.append(" · Affects your trip");
     details.append(source);
     const timing = [item.where, compact ? "" : item.when].filter(Boolean).join(" · ");
@@ -308,28 +314,28 @@ function renderUpdates(result, entries, liveDeparture) {
   const gaps = sources.filter((source) => !source.ok).length;
   $("source-gaps").textContent = `${gaps} ${gaps === 1 ? "source was" : "sources were"} unavailable.`;
   $("source-gaps").hidden = !gaps;
+}
 
-  const stats = [];
-  const appendStat = (tone, ...parts) => {
-    const stat = element("li", "stat" + (tone ? " tone-" + tone : ""));
-    stat.append(...parts);
-    stats.push(stat);
-  };
+function renderTripStats(brief, entries, liveDeparture) {
+  const active = entries.filter(({ item, tag }) => item.affects_user && tag !== "RESOLVED");
   const count = (value) => liveDeparture ? String(value) : numberTicker(value);
-  const mine = entries.filter(onRoute).length;
+  const stat = (label, value, caption, tone = "") => {
+    const row = element("li", "trip-stat" + (tone ? " tone-" + tone : ""));
+    const reading = element("strong", "stat-reading");
+    reading.append(value);
+    row.append(element("span", "stat-label mono", label), reading, element("span", "stat-caption", caption));
+    return row;
+  };
+  const stats = transportStats.map(([label, modes]) => {
+    const total = active.filter(({ item }) => modes.includes(item.mode)).length;
+    return stat(label, count(total), total === 1 ? "On-route advisory" : "On-route advisories", total ? "warn" : "");
+  });
+  const [forecast] = brief.weather ?? [];
   const hazards = brief.hazards?.length ?? 0;
-  const impactfulEvents = (brief.events ?? []).filter(({ impact }) => impact !== "low");
-  if (mine) appendStat(brief.status === "disrupted" ? "cancel" : "warn", count(mine), " on your route");
-  else if (clear && !hazards && !impactfulEvents.length) appendStat("ok", "Route looks clean");
-  if (hazards) appendStat(brief.hazards.some(({ severity }) => severity === "severe") ? "cancel" : "warn",
-    count(hazards), hazards === 1 ? " trip hazard" : " trip hazards");
-  if (impactfulEvents.length) appendStat(impactfulEvents.some(({ impact }) => impact === "high") ? "cancel" : "warn",
-    count(impactfulEvents.length), impactfulEvents.length === 1 ? " event affecting travel" : " events affecting travel");
-  if (others.length) appendStat("", count(others.length), " elsewhere");
-  const live = sources.filter((source) => source.ok).length;
-  appendStat(live === sources.length ? "" : "warn", count(live), "/", String(sources.length),
-    result.demo_mode ? " sources in demo" : " sources available");
-  if (!firstCheck && changed.length) appendStat("warn", count(changed.length), " changed");
+  stats.push(stat("Weather", forecast ? `${forecast.temp_f}°F` : "—",
+    hazards ? `${hazards} trip ${hazards === 1 ? "hazard" : "hazards"}`
+      : forecast ? `${forecast.label} · ${forecast.summary}` : "Forecast unavailable",
+    hazards ? "warn" : ""));
   $("hero-stats").replaceChildren(...stats);
   $("hero-stats").hidden = false;
 }
@@ -646,7 +652,7 @@ function scenarioAdvice(brief, offset, scenario) {
 function showDeparture(offset, live = false) {
   const { brief, trip } = latestResult;
   const scenario = departureScenarios.scenarios.get(offset);
-  const [label, tone] = verdicts[scenario.status];
+  const [label, tone, word] = verdicts[scenario.status];
   const ring = $("status-ring");
   tripBrief.dataset.verdict = scenario.status;
   if (currentScenario?.status !== scenario.status && !reducedMotion.matches) {
@@ -655,7 +661,8 @@ function showDeparture(offset, live = false) {
       duration: 280, easing: getComputedStyle(tripBrief).getPropertyValue("--ease-out").trim(),
     });
   }
-  verdict.textContent = label;
+  verdict.textContent = word;
+  verdictCard.dataset.verdict = scenario.status;
   verdict.className = "tone-" + tone;
   ring.setAttribute("class", "tone-" + tone);
   ring.style.setProperty("--ring-fill", 100 - statusLabels.indexOf(scenario.status) * 32);
@@ -685,7 +692,8 @@ function showDeparture(offset, live = false) {
     item: { ...item, on_route: item.on_route ?? item.affects_user, affects_user: active.has(disruptionKey(item)) },
     tag,
   })) : checkedEntries;
-  renderUpdates({ ...latestResult, brief: selectedBrief }, entries, live);
+  renderUpdates(selectedBrief, latestResult.sources, entries);
+  renderTripStats(selectedBrief, entries, live);
   if (!live || (scenario.status === "disrupted" && currentScenario?.status !== scenario.status)) {
     sounds.result(scenario.status === "disrupted", !live);
   }
@@ -708,7 +716,6 @@ function renderBrief(result, trip) {
   $("checked-date").textContent = date || "";
   $("checked-time").textContent = time;
   $("checked-at").hidden = false;
-  hero.dataset.state = "result";
   $("trip-copy").textContent = trip;
   renderPlanB(brief.plan_b);
   renderTrace(result);
@@ -754,43 +761,28 @@ async function checkTrip(trip, sample = false) {
   controls.forEach((control) => { control.disabled = true; });
   $("error").hidden = true;
   $("results").hidden = true;
-  $("what-if").hidden = true;
-  $("status-ring").setAttribute("hidden", "");
-  departureBoard.hidden = true;
-  $("hero-stats").hidden = true;
   $("checked-at").hidden = true;
-  hero.dataset.state = "checking";
-  verdict.className = "";
-  verdict.textContent = "Checking your trip…";
-  $("trip-copy").textContent = trip;
+  departureBoard.hidden = true;
   const started = performance.now();
   loading.classList.remove("checking-docking", "checking-complete");
   $("announcement").textContent = "Checking your trip.";
   $("checking-time").textContent = "0 s elapsed";
   signals.reset(sample, !$("demo-mode").hidden);
+  loading.hidden = false;
+  tripOutput.scrollIntoView({ behavior: scrollBehavior() });
   const progressTimer = setInterval(() => {
     $("checking-time").textContent = `${Math.floor((performance.now() - started) / 1000)} s elapsed`;
   }, 1000);
 
   try {
-    const bufferedSteps = [];
-    const request = fetch("/api/radar", {
+    const response = await fetch("/api/radar", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify(sample ? { trip, demo_sample: true } : { trip, prev: loadSnapshot() }),
     }).catch(() => {
       throw new Error("Check your connection, then try again.");
-    }).then((response) => readTripResponse(response, (step) => {
-      if (loading.hidden) bufferedSteps.push(step);
-      else signals.record(step);
-    })).then((result) => ({ result }), (error) => ({ error }));
-
-    await pushIn(trip);
-    hero.hidden = false;
-    loading.hidden = false;
-    for (const step of bufferedSteps) signals.record(step);
-    const { result, error } = await request;
-    if (error) throw error;
+    });
+    const result = await readTripResponse(response, (step) => signals.record(step));
     if (!sample) signals.complete(result.demo_mode);
     const transfers = signals.takeTransfers();
     await dockFerry();
@@ -798,16 +790,13 @@ async function checkTrip(trip, sample = false) {
     if (!sample) saveSnapshot(result.snapshot);
     receivedBrief = true;
     verdict.focus({ preventScroll: true });
-    if (departureBoard.getBoundingClientRect().top < 0) departureBoard.scrollIntoView();
+    tripOutput.scrollIntoView({ behavior: scrollBehavior() });
     signals.flyToSources(transfers, targets);
   } catch (error) {
     loading.hidden = true;
     const response = error.cause;
     const limited = response?.status === 429;
     const unavailable = response?.status === 503;
-    hero.hidden = false;
-    hero.dataset.state = "error";
-    verdict.textContent = "Check unavailable.";
     $("announcement").textContent = "";
     $("error-title").textContent = limited ? "Too many checks" : "We couldn’t check this trip";
     $("error-message").textContent = limited
@@ -818,7 +807,8 @@ async function checkTrip(trip, sample = false) {
           ? "We couldn’t read the trip check. Try again in a moment."
           : error.message;
     $("error").hidden = false;
-    $("error").focus();
+    $("error").focus({ preventScroll: true });
+    tripOutput.scrollIntoView({ behavior: scrollBehavior() });
   } finally {
     clearInterval(progressTimer);
     controls.forEach((control) => { control.disabled = false; });
@@ -840,7 +830,7 @@ form.addEventListener("submit", (event) => {
 for (const preset of presets) {
   preset.addEventListener("click", () => {
     tripInput.value = preset.dataset.trip;
-    checkTrip(preset.dataset.trip);
+    form.requestSubmit();
   });
 }
 
@@ -853,7 +843,7 @@ for (const id of ["recheck", "retry"]) {
 
 $("edit-trip").addEventListener("click", (event) => {
   event.preventDefault();
-  tripInput.scrollIntoView({ block: "center", behavior: "smooth" });
+  tripInput.scrollIntoView({ block: "center", behavior: scrollBehavior() });
   tripInput.focus({ preventScroll: true });
   tripInput.select();
 });

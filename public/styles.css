@@ -869,11 +869,6 @@ number-ticker { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .quiet .alert-icon { width: 22px; height: 22px; background: none; }
 .quiet .alert { grid-template-columns: 22px minmax(0, 1fr) auto; }
 .updates .disclosure-panel { margin-top: 10px; }
-/* After a result the form is a compact "change trip" bar above the details. */
-main:has(#results:not([hidden])) .trip-form { padding-block: 11px; }
-main:has(#results:not([hidden])) .trip-form label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-main:has(#results:not([hidden])) .presets { flex-wrap: nowrap; overflow-x: auto; display: flex; scrollbar-width: none; }
-main:has(#results:not([hidden])) .presets button { flex: none; white-space: nowrap; }
 .trip-form label { display: block; margin-bottom: 7px; font-size: .94rem; font-weight: 600; }
 .trip-controls { display: flex; gap: 7px; }
 .trip-controls input {

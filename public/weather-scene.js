@@ -110,6 +110,7 @@ export function createWeatherScene(layer) {
   let height = 0;
   const body = document.body;
   if (forced) {
+    layer.dataset.preview = "";
     body.dataset.weather = forced;
     body.toggleAttribute("data-weather-night", forced === "night");
   }
