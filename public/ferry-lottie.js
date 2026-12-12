@@ -1,3 +1,9 @@
+export function ferryStageLabel({ tool, context }) {
+  if (tool === "claude tool_use" && context === "submit_brief") return "Asking Claude for the call…";
+  if (tool === "tavily.extract" && context === "Official travel advisories") return "Reading Sound Transit alerts…";
+  if (tool === "tavily.search" && context.startsWith("Puget Sound commute hazards")) return "Scanning Puget Sound bridges…";
+}
+
 export function playFerryLoader(visual, motion) {
   let player;
   let canvas;
