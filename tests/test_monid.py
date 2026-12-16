@@ -23,7 +23,7 @@ def reply(status, body):
 
 @pytest.fixture
 def http(monkeypatch):
-    for key in ("MONID_API_KEY", "MONID_MAX_RUN_USD", "MONID_MAX_RUNS_PER_CHECK", "RADAR_FAKE_MONID"):
+    for key in ("MONID_API_KEY", "MONID_MAX_RUN_USD", "MONID_MAX_CHECK_USD", "MONID_MAX_RUNS_PER_CHECK", "RADAR_FAKE_MONID"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(monid, "_cache", OrderedDict())
     http = Mock(side_effect=AssertionError("Unexpected Monid request"))
@@ -66,7 +66,7 @@ def test_async_run_polls_until_completed(http, monkeypatch):
     ]
     assert monid.MonidClient("test").run(PROVIDER, ENDPOINT, {})["output"] == OUTPUT
     assert http.call_args.args == ("GET", monid.BASE_URL + "/v1/runs/run-42")
-    assert [call.args for call in delay.call_args_list] == [(2,), (2,)]
+    assert [call.args for call in delay.call_args_list] == [(1,), (1.6,)]
 
 
 @pytest.mark.parametrize(("response", "status", "possibly_billed"), [
@@ -96,9 +96,9 @@ def test_poll_ends_on_failure_or_budget(http, monkeypatch, terminal):
     monkeypatch.setattr(monid, "sleep", advance)
     http.side_effect = [reply(202, {"runId": "run-42"}), reply(200, {"status": terminal})]
     with pytest.raises(monid.MonidError) as error:
-        monid.MonidClient("test").run(PROVIDER, ENDPOINT, {}, deadline=104)
+        monid.MonidClient("test").run(PROVIDER, ENDPOINT, {}, deadline=102)
     assert error.value.status == ("failed" if terminal == "FAILED" else "timeout")
-    assert error.value.possibly_billed
+    assert error.value.possibly_billed == (terminal == "RUNNING")
     assert http.call_count == 2
 
 
@@ -137,10 +137,48 @@ def test_run_guard_requires_inspect_count_and_price_and_limits_attempts(http, mo
     assert http.call_count == 2
     assert call("run", **selection, input={"limit": 2}, expected_items=2)["status"] == "completed"
     assert check.trace[-1]["spent_usd"] == 0.016
-    assert call("run", **selection, input={"limit": 2}, expected_items=2)["status"] == "skipped"
+    assert call("run", **selection, input={"limit": 2}, expected_items=2)["status"] == "cached"
+    assert check.trace[-1]["spent_usd"] == 0
+    assert call("run", **selection, input={"limit": 1}, expected_items=1)["status"] == "skipped"
     assert http.call_count == 3
 
 
 def test_feature_off_without_key(http):
     assert monid.live_client() is None
     http.assert_not_called()
+
+
+def test_long_event_poll_succeeds_and_records_settled_cost(http, monkeypatch):
+    clock = [100.0]
+    progress = Mock()
+    monkeypatch.setattr(monid, "monotonic", lambda: clock[0])
+
+    def advance(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr(monid, "sleep", advance)
+    http.side_effect = [
+        reply(200, CANDIDATE), reply(202, {"runId": "run-42"}),
+        *[reply(200, {"status": "RUNNING"}) for _ in range(7)],
+        reply(200, {"status": "COMPLETED", "output": OUTPUT, "cost": {"value": 0.015, "currency": "USD"}}),
+    ]
+    check = monid.MonidCheck(monid.MonidClient("test"), progress)
+    result = check.lookup((PROVIDER, ENDPOINT), {}, "Venue schedule", deadline=170)
+    assert clock[0] > 120
+    assert result["status"] == "completed"
+    assert check.trace[-1]["polls"] == 8
+    assert check.trace[-1]["spent_usd"] == 0.015
+    assert any(call.args[0]["status"] == "polling" for call in progress.call_args_list)
+
+
+def test_unconfirmed_charge_reserves_total_cap_but_is_not_counted_as_spend(http, monkeypatch):
+    monkeypatch.setenv("MONID_MAX_CHECK_USD", "0.02")
+    http.side_effect = [reply(200, CANDIDATE), requests.Timeout(), reply(200, {"output": OUTPUT})]
+    check = monid.MonidCheck(monid.MonidClient("test"))
+    first = check.lookup((PROVIDER, ENDPOINT), {"q": "Seattle"}, "Venue schedule", deadline=monid.monotonic() + 25)
+    second = check.lookup((PROVIDER, ENDPOINT), {"q": "Tacoma"}, "Another schedule", deadline=monid.monotonic() + 25)
+    assert first["status"] == "timeout" and second["status"] == "skipped"
+    assert check.trace[-2]["possibly_billed_usd"] == 0.015
+    assert check.trace[-2]["spent_usd"] == 0
+    assert "per-check cap" in check.trace[-1]["skipped_reason"]
+    assert http.call_count == 2

@@ -186,7 +186,7 @@ function monidPrice(price) {
 }
 
 const monidStatuses = {
-  completed: ["Completed", "ok"], simulated: ["Simulated", "info"], skipped: ["Skipped", "warn"],
+  completed: ["Completed", "ok"], cached: ["Cached", "info"], simulated: ["Simulated", "info"], skipped: ["Skipped", "warn"],
   timeout: ["Timed out", "warn"], insufficient_balance: ["Insufficient balance", "warn"],
   unauthorized: ["Authorization failed", "cancel"], unavailable: ["Unavailable", "cancel"],
   invalid_response: ["Invalid response", "cancel"], failed: ["Failed", "cancel"],
@@ -332,12 +332,14 @@ function briefLibrary() {
     const { monid_trace: trace } = useContext(BriefContext);
     if (!trace.length) return null;
     const spent = trace.reduce((total, row) => total + (row.spent_usd ?? 0), 0);
+    const possible = trace.reduce((total, row) => total + (row.possibly_billed_usd ?? 0), 0);
     const simulated = trace.every((row) => row.status === "simulated");
     const steps = { discover: "Discover", inspect: "Inspect", run: "Run" };
     return h("section", { className: "generated-panel monid-trace", "aria-label": "Monid live data" },
       h("div", { className: "monid-trace-heading" },
         h("h4", null, "Monid live data"),
-        h("span", { className: "monid-total" }, usd.format(spent), simulated ? " spent in preview" : " est. spend")),
+        h("span", { className: "monid-total" }, usd.format(spent), simulated ? " spent in preview" : " spent",
+          possible > 0 && ` · up to ${usd.format(possible)} possibly billed`)),
       h("ol", { className: "monid-steps", role: "list", "aria-live": "polite" }, trace.map((row, i) => {
         const [status, tone] = monidStatuses[row.status] ?? ["Unavailable", "warn"];
         const price = monidPrice(row.price);
@@ -349,8 +351,9 @@ function briefLibrary() {
           row.query && h("p", null, row.query),
           row.provider && h("p", null, h("strong", null, row.provider, " ", row.endpoint)),
           row.chosen && row.reason && h("p", { className: "monid-reason" }, row.reason),
-          row.estimated_usd != null && row.price?.type !== "PER_CALL" && !row.skipped_reason &&
-            h("p", null, usd.format(row.estimated_usd), " estimated for this run"),
+          row.step === "run" && h("p", null, usd.format(row.spent_usd ?? 0), " spent",
+            row.polls > 0 && ` · ${row.polls} status checks`,
+            row.possibly_billed_usd > 0 && ` · up to ${usd.format(row.possibly_billed_usd)} possibly billed`),
           row.skipped_reason && h("p", null, row.skipped_reason),
           row.summary && h("p", { className: row.step === "run" ? "monid-result" : undefined }, row.summary),
           row.candidates?.length > 0 && h("ul", { className: "monid-candidates", role: "list" },

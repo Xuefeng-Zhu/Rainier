@@ -202,7 +202,7 @@ def test_mobile_mountain_loader_and_result_order(webkit, motion):
         page.wait_for_function("document.querySelector('#checking-time').textContent !== '0 s elapsed'")
         assert page.evaluate("document.documentElement.scrollWidth") == 390
         progress = {
-            "tool": "tavily.extract", "context": "Bainbridge ferry bulletin",
+            "tool": "monid.run", "endpoint": "/free/fetch", "context": "Bainbridge ferry bulletin",
             "sources": [{"source_id": "wsf", "url": "https://wsdot.wa.gov", "title": "Ferry bulletin"}],
         }
         page.evaluate("""() => {
@@ -259,7 +259,7 @@ def test_mobile_mountain_loader_and_result_order(webkit, motion):
         playwright.expect(progress_bar).to_have_js_property("value", 5)
         playwright.expect(page.locator("#ferry-step-count")).to_have_text("5 / 5")
         playwright.expect(page.locator(".signal-trace")).to_be_hidden()
-        playwright.expect(page.locator("#signal-log li")).to_contain_text("tavily.extract")
+        playwright.expect(page.locator("#signal-log li")).to_contain_text("monid.run")
         playwright.expect(page.locator("#source-list a")).to_have_attribute("href", "https://wsdot.wa.gov/")
         assert page.evaluate("sourceTransfers") == 1
         page.wait_for_function("document.querySelector('#trip-output').getBoundingClientRect().top <= 25")
@@ -269,7 +269,7 @@ def test_mobile_mountain_loader_and_result_order(webkit, motion):
         sources = page.locator("#sources")
         playwright.expect(sources).to_have_js_property("open", False)
         source_check = page.locator("#source-check-link")
-        playwright.expect(source_check).to_have_text("Claude + Tavily · 1 source checked · 7:30 AM PT")
+        playwright.expect(source_check).to_have_text("Claude + Monid · 1 source checked · 7:30 AM PT")
         source_check.click()
         playwright.expect(source_check).to_have_attribute("aria-expanded", "true")
         playwright.expect(sources.locator("summary")).to_be_focused()

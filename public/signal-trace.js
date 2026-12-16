@@ -1,12 +1,3 @@
-export function addTavilyBadge(container, name, simulated) {
-  const label = simulated ? `${name} (demo)` : name;
-  if ([...container.children].some((badge) => badge.textContent === label)) return;
-  const badge = document.createElement("span");
-  badge.className = "badge";
-  badge.textContent = label;
-  container.append(badge);
-}
-
 export async function readTripResponse(response, onProgress) {
   if (!response.ok) throw new Error("Try again in a moment.", { cause: response });
   if (!response.headers.get("Content-Type")?.includes("text/event-stream")) return response.json();
@@ -42,17 +33,15 @@ export function createSignalTrace(element, safeUrl) {
   const node = document.getElementById("signal-node");
   const nodeLabel = document.getElementById("signal-node-label");
   const writer = document.getElementById("signal-writer");
-  const tavily = document.getElementById("signal-tavily");
+  const monid = document.getElementById("signal-monid");
   const status = document.getElementById("signal-status");
-  const capabilityBadges = document.getElementById("signal-capabilities");
   const stages = Array.from(paths.querySelectorAll("[data-signal-stage]"), (track) => ({
     track,
     pulse: paths.querySelector(`#signal-pulse-${track.dataset.signalStage} animateTransform`),
   }));
-  const [fromSources, fromTavily, toBrief] = stages;
+  const [fromSources, fromMonid, toBrief] = stages;
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const sources = new Map();
-  const capabilities = new Set();
 
   function fire({ track, pulse }, delay = 0) {
     track.setAttribute("data-reached", "");
@@ -72,11 +61,9 @@ export function createSignalTrace(element, safeUrl) {
     sources.clear();
     for (const { track } of stages) track.removeAttribute("data-reached");
     log.replaceChildren();
-    capabilities.clear();
-    tavily.hidden = true;
+    monid.hidden = true;
     node.removeAttribute("data-complete");
     node.closest(".signal-scope").hidden = sample;
-    capabilityBadges.replaceChildren();
     status.closest(".signal-trace").hidden = sample;
     labelWriter(demo);
     writer.textContent = demo ? "Demo" : "Claude";
@@ -84,16 +71,9 @@ export function createSignalTrace(element, safeUrl) {
   }
 
   function record(step) {
-    const capability = { "tavily.search": "Search", "tavily.extract": "Extract" }[step.tool];
-    if (capability) {
-      capabilities.add(capability);
-      addTavilyBadge(capabilityBadges, capability, step.simulated);
-      const label = `Tavily ${[...capabilities].join(" and ")}${step.simulated ? " (demo)" : ""}`;
-      tavily.setAttribute("aria-label", label);
-      tavily.title = label;
-      tavily.hidden = false;
-    }
-    const sample = step.simulated ? "Demo · " : "";
+    const isMonid = step.tool.startsWith("monid.");
+    if (isMonid) monid.hidden = false;
+    const sample = step.simulated || step.status === "simulated" ? "Demo · " : "";
     const label = sample + step.tool;
     const candidates = step.sources.flatMap((source) => {
       const url = safeUrl(source.url);
@@ -101,7 +81,7 @@ export function createSignalTrace(element, safeUrl) {
     });
     const card = element("li", "signal-card");
     const source = candidates[0];
-    const detail = source?.title || (step.tool.startsWith("tavily") ? step.context + " · No sources returned" : step.context);
+    const detail = source?.title || [step.context, step.status].filter(Boolean).join(" · ");
     card.title = detail;
     card.append(
       element("span", "signal-letter", (source?.domain[0] || (step.simulated ? "D" : "C")).toUpperCase()),
@@ -115,11 +95,11 @@ export function createSignalTrace(element, safeUrl) {
       sources.set(candidate.source_id, rows);
     }
 
-    labelWriter(step.simulated);
+    labelWriter(Boolean(sample));
     status.textContent = `${label} · ${step.context}`;
-    if (capability) {
+    if (isMonid && step.status !== "polling") {
       fire(fromSources);
-      fire(fromTavily, .14);
+      fire(fromMonid, .14);
     } else if (step.tool === "claude tool_use" && step.context === "submit_brief") {
       finishBeam(step.simulated);
     }

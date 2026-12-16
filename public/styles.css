@@ -311,9 +311,6 @@ strong, b { font-weight: 600; }
 .deep-dive-findings li + li { margin-top: 5px; }
 .deep-dive-findings a, #deep-dive-report a { color: var(--accent); }
 .research-text { margin-bottom: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.tavily-badges { display: flex; flex-wrap: wrap; gap: 5px; }
-.tavily-badges:not(:empty) { margin-top: 5px; }
-.tavily-badges .badge { border: 1px solid var(--rule); color: var(--accent); }
 .generative-view {
   border-radius: 13px;
   background: radial-gradient(ellipse at 12% 0%, #283750, transparent 50%), #161e2d;

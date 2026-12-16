@@ -3,5 +3,4 @@ astral==3.2
 fastapi
 httpx
 requests
-tavily-python>=0.8.5
 uvicorn

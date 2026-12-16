@@ -269,7 +269,7 @@
 #signal-node[data-complete] .signal-check { display: block; }
 @media (prefers-reduced-motion: no-preference) {
   .signal-spark { animation: signal-thinking 3s ease-in-out infinite; }
-  .signal-icons:has(#signal-node:not([data-complete])) #signal-tavily .icon {
+  .signal-icons:has(#signal-node:not([data-complete])) #signal-monid .icon {
     animation: signal-sweep 1.8s ease-in-out infinite;
   }
   #signal-node[data-complete] .signal-check { animation: signal-ready 420ms var(--ease-out); }

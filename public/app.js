@@ -1,6 +1,6 @@
 import { renderConditions } from "./weather.js";
 import { createWeatherScene } from "./weather-scene.js";
-import { addTavilyBadge, createSignalTrace, readTripResponse } from "./signal-trace.js";
+import { createSignalTrace, readTripResponse } from "./signal-trace.js";
 import { createDepartureScenarios, departureLabel, firstOffset, lastOffset, statusLabels } from "./what-if.js";
 import { setupSoundEffects } from "./sound-effects.js";
 import { shareBriefCard } from "./share-card.js";
@@ -83,7 +83,6 @@ let latestResult = null;
 let generativeRequest = null;
 let dashboard = null;
 let deepDiveRequest = null;
-let deepDiveResume = null;
 let departureScenarios;
 let currentScenario;
 let checkedEntries;
@@ -456,13 +455,15 @@ function renderSources(sources, changed) {
     if (returned?.size) {
       const links = element("div", "signal-source-links");
       const byUrl = new Map();
+      const checkedUrls = source.urls && new Set(source.urls.map(safeUrl));
       for (const [url, item] of returned) {
+        if (checkedUrls && !checkedUrls.has(url)) continue;
         if (safeUrl(source.url) === url) {
           byUrl.set(url, label);
         } else {
           const link = sourceLink(url, item.title);
           byUrl.set(url, link);
-          links.append(link);
+          links.append(attributedSource(link, source.monid_provider));
         }
       }
       if (links.childElementCount) row.append(links);
@@ -473,12 +474,10 @@ function renderSources(sources, changed) {
   return targets;
 }
 
-function renderTrace({ trace: steps = [], tavily_capabilities: capabilities = [], monitor, demo_mode: demo }) {
+function renderTrace({ trace: steps = [], monitor }) {
   const trace = $("trace");
   const monitorSources = monitor?.sources ?? [];
-  trace.hidden = !steps.length && !capabilities.length && !monitor;
-  $("trace-capabilities").replaceChildren();
-  for (const name of capabilities) addTavilyBadge($("trace-capabilities"), name, demo);
+  trace.hidden = !steps.length && !monitor;
 
   const monitorStatus = {
     baseline: ["Baseline saved", "info"], changed: ["Changed", "warn"],
@@ -522,9 +521,8 @@ function renderTrace({ trace: steps = [], tavily_capabilities: capabilities = []
 function resetDeepDive() {
   deepDiveRequest?.abort();
   deepDiveRequest = null;
-  deepDiveResume = null;
   $("deep-dive-button").disabled = false;
-  $("deep-dive-button").textContent = "Run Tavily Research";
+  $("deep-dive-button").textContent = "Run Deep Dive";
   $("deep-dive-status").textContent = "";
   for (const id of ["deep-dive-findings", "deep-dive-report"]) {
     $(id).replaceChildren();
@@ -532,10 +530,8 @@ function resetDeepDive() {
   }
 }
 
-let deepDiveAutoResumes = 0;
 $("deep-dive-button").addEventListener("click", async () => {
   if (!latestResult || deepDiveRequest) return;
-  const resumeToken = deepDiveResume;
   resetDeepDive();
   const { trip, brief } = latestResult;
   const controller = new AbortController();
@@ -549,32 +545,19 @@ $("deep-dive-button").addEventListener("click", async () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal: controller.signal,
-      body: JSON.stringify({ trip, brief, departure: brief.departure, resume_token: resumeToken }),
+      body: JSON.stringify({ trip, brief, departure: brief.departure }),
     });
     const result = await response.json();
     if (deepDiveRequest !== controller) return;
     if (!response.ok) {
-      deepDiveResume = response.headers.get("X-Radar-Research-Resume") || (response.status === 429 && resumeToken);
-      if (deepDiveResume && response.status === 504 && (deepDiveAutoResumes = (deepDiveAutoResumes || 0) + 1) <= 2) {
-        deepDiveRequest = null; button.disabled = false;
-        status.textContent = "Tavily Research is still digging. Continuing…";
-        setTimeout(() => $("deep-dive-button").click(), 300);
-        return;
-      }
-      if (deepDiveResume) {
-        button.textContent = "Continue Tavily Research";
-        addTavilyBadge($("trace-capabilities"), "Research", false);
-        $("trace").hidden = false;
-      }
       throw new Error(response.status === 429 ? rateLimitMessage(response) : result.detail);
     }
-    deepDiveAutoResumes = 0;
     const sources = new Map(result.sources.map((source) => [source.number, source]));
     const citation = (number) => {
       const source = sources.get(number);
       const link = sourceLink(source.url, `[${number}]`);
       link.setAttribute("aria-label", `Source ${number}, ${source.title}`);
-      return link;
+      return attributedSource(link, source.monid_provider);
     };
     const findings = $("deep-dive-findings");
     findings.replaceChildren(...result.bullets.map((bullet) => {
@@ -584,21 +567,19 @@ $("deep-dive-button").addEventListener("click", async () => {
     }));
     findings.hidden = !result.bullets.length;
     status.textContent = result.simulated ? "Demo research findings."
-      : result.bullets.length ? "Deep dive complete." : "Tavily Research report. The brief summary is unavailable.";
+      : result.bullets.length ? "Deep dive complete." : "Monid sources returned. The Claude summary is unavailable.";
     if (!result.bullets.length) {
       const report = $("deep-dive-report");
       report.append(element("p", "research-text", result.report));
       const links = element("ul");
       for (const source of sources.values()) {
         const row = element("li");
-        row.append(sourceLink(source.url, `[${source.number}] ${source.title}`));
+        row.append(attributedSource(sourceLink(source.url, `[${source.number}] ${source.title}`), source.monid_provider));
         links.append(row);
       }
       report.append(links);
       report.hidden = false;
     }
-    addTavilyBadge($("trace-capabilities"), "Research", result.simulated);
-    $("trace").hidden = false;
   } catch (error) {
     if (deepDiveRequest === controller) {
       status.textContent = error instanceof TypeError || error instanceof SyntaxError
@@ -727,8 +708,7 @@ function renderBrief(result, trip, previousOffset) {
   $("result-demo").hidden = !demoMode && !result.demo_sample;
   const sourceCount = result.sources.length;
   const sourceLabel = sourceCount === 1 ? "source" : "sources";
-  const checkLabel = demoMode || result.demo_sample ? "Simulated check"
-    : result.monid_trace?.some(({ status }) => status !== "simulated") ? "Claude + Tavily + Monid" : "Claude + Tavily";
+  const checkLabel = result.demo_mode || result.demo_sample ? "Simulated check" : "Claude + Monid";
   sourceCheckLink.textContent = `${checkLabel} · ${sourceCount} ${sourceLabel} checked · ${time}`;
   $("checked-date").textContent = date || "";
   $("checked-time").textContent = time;

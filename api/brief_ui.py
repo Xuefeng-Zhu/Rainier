@@ -145,7 +145,7 @@ class LayoutPatch(BaseModel):
 
     program: str = Field(min_length=1, max_length=MAX_PROGRAM)
     brief: Brief
-    monid_trace: list[dict] = Field(default_factory=list, max_length=12)
+    monid_trace: list[dict] = Field(default_factory=list, max_length=64)
     trip: str = Field(default="", max_length=500)
     previous_trip: str | None = Field(default=None, max_length=500)
     departure: AwareDatetime | None = None

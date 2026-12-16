@@ -150,6 +150,8 @@ def departure_time(trip: str, now: datetime) -> datetime:
         hour, minute = int(clock[1]) % 12 + (12 if clock[3].lower() == "p" else 0), int(clock[2] or 0)
     elif clock and clock[4]:
         hour, minute = int(clock[4]), int(clock[5])
+    elif re.search(r"\b(?:evening|tonight)\b", trip, re.I):
+        hour, minute = 18, 0
     else:
         hour, minute = now.hour, now.minute
     departure = now.replace(year=day.year, month=day.month, day=day.day, hour=hour, minute=minute,

@@ -159,3 +159,11 @@ def test_weather_and_hazard_schema_validates_brief_with_empty_or_cited_data():
         row = {**data[field][0].model_dump(), **changes}
         with pytest.raises(ValidationError):
             Brief.model_validate({**data, field: [row]})
+
+
+def test_weekday_evening_uses_a_local_evening_departure():
+    trip = "Bainbridge Island ferry to Seattle, then walk to Climate Pledge Arena, Saturday evening"
+    now = NOW.replace(hour=13, minute=36)
+    departure = weather.departure_time(trip, now)
+    assert departure.weekday() == 5 and departure.hour == 18 and departure.minute == 0
+    assert weather.departure_time(trip + " at 7:30 pm", now).hour == 19

@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, model_validator
 
 from api.brief_ui import FollowUp, LayoutEdit, LayoutPatch, stream_brief_ui, stream_layout_patch
-from api.deep_dive import ResearchTimeout, deep_dive
+from api.deep_dive import deep_dive
 from api.radar import DEMO_TRIP, Brief, RadarError, demo_disruption, demo_mode, radar
 
 app = FastAPI(title="Rainier", description="Puget Sound commute radar")
@@ -74,12 +74,11 @@ class DeepDiveRequest(BaseModel):
     trip: TripText
     brief: Brief
     departure: AwareDatetime | None = None
-    resume_token: str | None = Field(default=None, max_length=256)
 
 
 class BriefUIRequest(BaseModel):
     brief: Brief
-    monid_trace: list[dict] = Field(default_factory=list, max_length=12)
+    monid_trace: list[dict] = Field(default_factory=list, max_length=64)
     trip: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
     action: FollowUp | None = None
 
@@ -144,7 +143,11 @@ async def stream_trip(request: RadarRequest):
     worker = asyncio.create_task(asyncio.to_thread(run))
     try:
         while True:
-            event, data = await events.get()
+            try:
+                event, data = await asyncio.wait_for(events.get(), timeout=8)
+            except TimeoutError:
+                yield ": trip check in progress\n\n"
+                continue
             yield f"event: {event}\ndata: {json.dumps(data)}\n\n"
             if event != "progress":
                 break
@@ -156,10 +159,7 @@ async def stream_trip(request: RadarRequest):
 @app.post("/api/deep-dive", dependencies=[Depends(rate_limit)])
 async def research_trip(request: DeepDiveRequest) -> dict:
     try:
-        return await deep_dive(request.trip, request.brief, request.departure, request.resume_token)
-    except ResearchTimeout as exc:
-        headers = {"X-Radar-Research-Resume": exc.resume_token} if exc.resume_token else None
-        raise HTTPException(status_code=exc.status_code, detail=str(exc), headers=headers) from exc
+        return await deep_dive(request.trip, request.brief, request.departure)
     except RadarError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 

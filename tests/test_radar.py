@@ -1,3 +1,4 @@
+from collections import OrderedDict
 import importlib
 import json
 from unittest.mock import AsyncMock, MagicMock
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from api.brief_ui import FollowUp, fake_document, layout_input
 from api.index import app
-from api import brief_ui, monid, weather
+from api import brief_ui, monid, travel_data, weather
 
 core = importlib.import_module("api.radar")
 research = importlib.import_module("api.deep_dive")
@@ -69,53 +70,82 @@ PLAN_B = {
 
 @pytest.fixture(autouse=True)
 def reset_config(monkeypatch):
-    monkeypatch.setattr(core, "_feed_cache", {})
-    for name in ("TAVILY_API_KEY", "ANTHROPIC_API_KEY", "RADAR_FAKE_LLM", "RADAR_MODEL",
+    monkeypatch.setattr(monid, "_cache", OrderedDict())
+    for name in ("ANTHROPIC_API_KEY", "RADAR_FAKE_LLM", "RADAR_MODEL", "MONID_MAX_CHECK_USD",
                  "MONID_API_KEY", "MONID_MAX_RUN_USD", "MONID_MAX_RUNS_PER_CHECK", "RADAR_FAKE_MONID"):
         monkeypatch.delenv(name, raising=False)
+
+
+def http_reply(status, payload):
+    response = MagicMock(status_code=status)
+    response.json.return_value = payload
+    return response
 
 
 @pytest.fixture
 def sdk(monkeypatch):
     state = {"bulletin": BULLETIN, "extract_fails": False, "search_fails": False, "news": [],
-             "alternatives": [], "hazards": [], "events": {}}
-    tavily = MagicMock()
+             "alternatives": [], "hazards": [], "events": [], "web": []}
     claude = MagicMock()
-    tavily_client = MagicMock()
     anthropic_client = MagicMock()
-    tavily_client.return_value.__enter__.return_value = tavily
     anthropic_client.return_value.__enter__.return_value = claude
+    prices = {travel_data.NEWS: 0.00012, travel_data.EVENTS: 0.015}
+    names = {"tinyfish": "TinyFish", "crawl4ai": "Crawl4AI", "serpapi": "SerpApi"}
 
-    def extract(*, urls, timeout):
-        if state["extract_fails"]:
-            raise core.tavily_errors.TimeoutError(timeout)
-        if urls == [NEWS_URL]:
-            return {"results": [{"url": NEWS_URL, "raw_content": NEWS_RESULT["content"]}]}
-        assert urls == [source["url"] for source in core.SOURCES]
-        return {"results": [{"url": WSF_URL, "raw_content": state["bulletin"]}],
-                "failed_results": [{"url": core.SOURCES[1]["url"]}]}
+    def request(method, url, **kwargs):
+        assert method == "POST"
+        assert kwargs["headers"] == {"Authorization": "Bearer monid-test"}
+        data = kwargs["json"]
+        if url.endswith("/discover"):
+            return http_reply(200, {"results": [{"provider": "crawl4ai", "endpoint": "/google/news"}]})
+        pair = (data["provider"], data["endpoint"])
+        if url.endswith("/inspect"):
+            return http_reply(200, {"provider": pair[0], "endpoint": pair[1], "providerName": names[pair[0]],
+                                    "price": {"type": "PER_CALL", "amount": prices.get(pair, 0)}})
+        assert url.endswith("/run")
+        inputs = data["input"]
+        if pair == travel_data.FETCH:
+            if state["extract_fails"]:
+                return http_reply(408, {})
+            urls = inputs["body"]["urls"]
+            if WSF_URL in urls:
+                assert urls == [source["url"] for source in core.SOURCES]
+                output = {"results": [{"url": WSF_URL, "text": state["bulletin"]}]}
+            else:
+                output = {"results": [{"url": url, "text": NEWS_RESULT["content"]} for url in urls]}
+        elif state["search_fails"]:
+            return http_reply(403, {})
+        elif pair == travel_data.EVENTS:
+            output = ({"events_results": state["events"]} if state["events"]
+                      else {"search_information": {"events_results_state": "Fully empty"}})
+        elif pair == travel_data.NEWS:
+            output = {"rows": state["news"], "data": {"meta": {}}}
+        elif pair == travel_data.SEARCH:
+            query = inputs["queryParams"]
+            if query.get("include_domains") == ",".join(weather.HAZARD_DOMAINS):
+                results = state["hazards"]
+            elif "alternate ferry transit" in query["query"]:
+                results = state["alternatives"]
+            else:
+                results = state["web"]
+            output = {"results": results}
+        else:
+            raise AssertionError(pair)
+        return http_reply(200, {"status": "COMPLETED", "providerResponse": {"httpStatus": 200}, "output": output})
 
-    def search(**kwargs):
-        if state["search_fails"]:
-            raise core.tavily_errors.ForbiddenError("Unavailable")
-        if kwargs.get("topic") == "general":
-            results = state["events"].get(kwargs["include_domains"][0], [])
-            if isinstance(results, Exception):
-                raise results
-            return {"results": results}
-        if kwargs["include_domains"] == list(weather.HAZARD_DOMAINS):
-            return {"results": state["hazards"]}
-        return {"results": state["alternatives"] if kwargs["time_range"] == "month" else state["news"]}
-
-    tavily.extract.side_effect = extract
-    tavily.search.side_effect = search
-    monkeypatch.setattr(core, "TavilyClient", tavily_client)
-    monkeypatch.setattr(core, "DemoTravelClient", lambda _: tavily)
+    http = MagicMock(side_effect=request)
+    monkeypatch.setenv("MONID_API_KEY", "monid-test")
+    monkeypatch.setattr(monid.requests, "request", http)
     monkeypatch.setattr(core.anthropic, "Anthropic", anthropic_client)
     monkeypatch.setattr(weather, "_cache", {})
     monkeypatch.setattr(weather.requests, "get", MagicMock(side_effect=weather.requests.Timeout))
-    return state, tavily, claude
+    return state, http, claude
 
+
+def runs(http, pair=None):
+    return [call.kwargs["json"]["input"] for call in http.call_args_list
+            if call.args[1].endswith("/run")
+            and (pair is None or pair == (call.kwargs["json"]["provider"], call.kwargs["json"]["endpoint"]))]
 
 def tool_call(name, args, call_id):
     response = MagicMock()
@@ -124,7 +154,7 @@ def tool_call(name, args, call_id):
 
 
 def test_radar_stream_marks_real_tool_calls_and_uses_returned_sources(monkeypatch, sdk):
-    state, tavily, claude = sdk
+    state, http, claude = sdk
     state["news"] = [NEWS_RESULT]
     monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
     calls = [
@@ -149,24 +179,22 @@ def test_radar_stream_marks_real_tool_calls_and_uses_returned_sources(monkeypatc
 
     assert events[-1][0] == "result"
     result = events[-1][1]
-    assert result["tavily_capabilities"] == ["Search", "Extract", "Monitor", "List"]
     progress = [data for event, data in events if event == "progress"]
     assert [step["context"] for step in progress if step["tool"] == "claude tool_use"] == [
         "check_official_sources", "search_local_news", "extract_page", "submit_brief",
     ]
-    assert progress[0]["tool"] == "claude tool_use"
     assert progress[-1]["context"] == "submit_brief"
-    assert sum(step["tool"] == "tavily.extract" for step in progress) == tavily.extract.call_count == 2
-    searches = [step for step in progress if step["tool"] == "tavily.search"]
-    assert len(searches) == tavily.search.call_count == 2 + len(core.EVENT_SEARCHES)
-    assert sum(step["context"].startswith("Seattle major home games") for step in searches) == len(core.EVENT_SEARCHES)
+    assert len(runs(http, travel_data.FETCH)) == 2
+    assert len(runs(http, travel_data.NEWS)) == 2
+    assert len(runs(http, travel_data.EVENTS)) == 1
     source_ids = {item["id"] for item in result["sources"]}
     returned = [source for step in progress for source in step["sources"]]
     assert {source["url"] for source in returned} == {WSF_URL, NEWS_URL}
     assert all(source["source_id"] in source_ids for source in returned)
     assert any(source["title"] == NEWS_RESULT["title"] for source in returned)
-    assert [step["tool"] for event, step in cached if event == "progress"] == ["claude tool_use"] * 4
-    assert cached[-1][1]["tavily_capabilities"] == ["Monitor", "List"]
+    assert all(step["status"] == "cached" for event, step in cached
+               if event == "progress" and step["tool"].startswith("monid."))
+    assert sum(row["spent_usd"] for row in cached[-1][1]["monid_trace"]) == 0
 
 
 def test_monitor_uses_last_successful_fingerprint():
@@ -179,15 +207,18 @@ def test_monitor_uses_last_successful_fingerprint():
     assert changed == ["wsf"]
 
 
-def test_demo_endpoint_caches_and_reports_monitor_changes(monkeypatch, sdk):
-    state, tavily, claude = sdk
-    state["news"] = [NEWS_RESULT]
-    now = [10]
-    monkeypatch.setattr(core, "monotonic", lambda: now[0])
-    monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+def test_recheck_caches_and_reports_monitor_changes(monkeypatch, sdk):
+    state, http, claude = sdk
+    now = [10.0]
+    monkeypatch.setattr(monid, "monotonic", lambda: now[0])
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
+    claude.messages.create.side_effect = [
+        tool_call("check_official_sources", {}, "official"),
+        tool_call("submit_brief", CLAUDE_BRIEF, "submit"),
+    ] * 3
 
     with TestClient(app) as client:
-        assert client.get("/api/health").json() == {"ok": True, "demo_mode": True, "demo_trip": core.DEMO_TRIP}
+        assert client.get("/api/health").json() == {"ok": True, "demo_mode": False}
         homepage = client.get("/").text
         assert "<title>Rainier · Puget Sound commute radar</title>" in homepage
         assert '<meta property="og:title" content="Rainier">' in homepage
@@ -196,56 +227,30 @@ def test_demo_endpoint_caches_and_reports_monitor_changes(monkeypatch, sdk):
         response = client.post("/api/radar", json={"trip": TRIP})
         assert response.status_code == 200
         first = response.json()
-        assert set(first) == {
-            "brief", "checked_at", "snapshot", "changed", "first_check", "demo_mode", "sources", "trace",
-            "monitor", "tavily_capabilities",
-        }
-        assert first["first_check"] and first["demo_mode"]
-        assert first["checked_at"]
-        assert first["changed"] == []
-        assert first["monitor"]["changed_count"] == 0
+        assert first["first_check"] and not first["demo_mode"]
+        assert first["changed"] == [] and first["monitor"]["changed_count"] == 0
         assert {row["id"]: row["status"] for row in first["monitor"]["sources"]}["wsf"] == "baseline"
-        plan = first["brief"]["plan_b"]
-        assert first["brief"]["status"] == "watch"
-        assert plan["route"] == "Kingston–Edmonds ferry"
-        assert 1 <= len(plan["steps"]) <= 4
-        assert plan["citations"] == [WSF_URL]
-        relevant, elsewhere, news = first["brief"]["disruptions"]
-        assert relevant["affects_user"] and relevant["source_url"] == WSF_URL
+        relevant, = first["brief"]["disruptions"]
         assert relevant["source_id"] == "wsf" and not relevant["changed"]
-        assert not elsewhere["affects_user"]
-        assert news["source_url"] == NEWS_URL
-        assert [row["tool"] for row in first["trace"]] == ["check_official_sources", "search_local_news"]
-        assert [row["ok"] for row in first["sources"]] == [True, False, False, False, True]
-        assert tavily.extract.call_count == tavily.search.call_count == 1
-        assert tavily.search.call_args.kwargs["time_range"] == "week"
-        assert tavily.search.call_args.kwargs["max_age_hours"] == 24
-        assert tavily.search.call_args.kwargs["include_domains"] == list(core.LOCAL_DOMAINS)
+        assert first["sources"][0]["monid_provider"] == "TinyFish"
 
         state["bulletin"] = BULLETIN.replace("vessel issue", "crew shortage")
         second = client.post("/api/radar", json={"trip": TRIP, "prev": first["snapshot"]}).json()
-        assert not second["first_check"]
-        assert second["snapshot"] == first["snapshot"]
+        assert not second["first_check"] and second["snapshot"] == first["snapshot"]
         assert second["changed"] == []
-        assert tavily.extract.call_count == tavily.search.call_count == 1
+        assert len(runs(http, travel_data.FETCH)) == 1
 
-        now[0] += 61
+        now[0] += 601
         third = client.post("/api/radar", json={"trip": TRIP, "prev": second["snapshot"]}).json()
-        assert third["changed"] == ["wsf"]
-        assert third["monitor"]["changed_count"] == 1
+        assert third["changed"] == ["wsf"] and third["monitor"]["changed_count"] == 1
         statuses = {row["id"]: row["status"] for row in third["monitor"]["sources"]}
         assert statuses["wsf"] == "changed"
         assert statuses["metro"] == "unavailable"
-        assert statuses[third["sources"][-1]["id"]] == "unchanged"
         assert third["brief"]["disruptions"][0]["changed"] is True
-        assert "crew shortage" in third["brief"]["disruptions"][0]["summary"]
-        assert tavily.extract.call_count == tavily.search.call_count == 2
-
-    core.TavilyClient.assert_not_called()
-    claude.messages.create.assert_not_called()
+        assert len(runs(http, travel_data.FETCH)) == 2
 
 
-def test_tavily_list_deduplicates_sr_520_across_sources():
+def test_disruption_list_deduplicates_sr_520_across_sources():
     official = {**ITEM, "mode": "road", "title": "SR 520 - Reduced lanes for maintenance",
                 "where": "SR 520", "when": "See source for timing"}
     news = {**official, "mode": "bridge", "title": "520 bridge lanes reduced for construction",
@@ -267,110 +272,61 @@ def test_tavily_list_deduplicates_sr_520_across_sources():
 
 def test_deep_dive_fake_mode_uses_no_providers(monkeypatch):
     monkeypatch.setenv("RADAR_FAKE_LLM", "1")
-    tavily = MagicMock(side_effect=AssertionError("unexpected Tavily request"))
-    claude = MagicMock(side_effect=AssertionError("unexpected Anthropic request"))
-    monkeypatch.setattr(research, "TavilyClient", tavily)
+    provider = MagicMock(side_effect=AssertionError("unexpected Monid request"))
+    claude = MagicMock(side_effect=AssertionError("unexpected Claude request"))
+    monkeypatch.setattr(monid.requests, "request", provider)
     monkeypatch.setattr(research.anthropic, "AsyncAnthropic", claude)
     with TestClient(app) as client:
         response = client.post("/api/deep-dive", json={"trip": TRIP, "brief": CLAUDE_BRIEF})
-
     assert response.status_code == 200
-    data = response.json()
-    assert data["simulated"] and data["report"]
-    assert len(data["bullets"]) == 3
-    assert [bullet["citations"] for bullet in data["bullets"]] == [[source["number"]] for source in data["sources"]]
-    tavily.assert_not_called()
+    result = response.json()
+    assert result["simulated"] and len(result["sources"]) == len(result["bullets"]) == 3
+    provider.assert_not_called()
     claude.assert_not_called()
 
 
-def test_deep_dive_polls_tavily_and_validates_claude_citations(monkeypatch):
-    monkeypatch.setenv("TAVILY_API_KEY", "tavily-test")
+@pytest.mark.parametrize("citation, valid", [(1, True), (9, False)])
+def test_deep_dive_searches_and_fetches_via_monid(monkeypatch, sdk, citation, valid):
+    state, http, _ = sdk
+    state["web"] = [NEWS_RESULT]
     monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
-    monkeypatch.setenv("RADAR_MODEL", "claude-test-model")
-    monkeypatch.setattr(research, "POLL_SECONDS", 0)
-    tavily = MagicMock()
-    monkeypatch.setattr(research, "TavilyClient", tavily)
-    sdk_client = tavily.return_value.__enter__.return_value
-    sdk_client.research.return_value = {"request_id": "test", "status": "pending"}
-    sdk_client.get_research.side_effect = [
-        {"status": "in_progress"},
-        {"status": "completed", "content": "Check the sailing [1].", "sources": [{"url": WSF_URL}]},
-    ]
-    claude = MagicMock()
-    monkeypatch.setattr(research.anthropic, "AsyncAnthropic", claude)
-    messages = claude.return_value.__aenter__.return_value.messages
-    bullets = [{"text": "Check the sailing.", "citations": [1]}] * 3
-    messages.create = AsyncMock(return_value=tool_call("deep_dive_summary", {"bullets": bullets}, "summary"))
-
+    summary = {"bullets": [{"text": f"Finding {i}", "citations": [citation]} for i in range(3)]}
+    anthropic = MagicMock()
+    messages = AsyncMock(return_value=tool_call("deep_dive_summary", summary, "summary"))
+    anthropic.return_value.__aenter__.return_value.messages.create = messages
+    monkeypatch.setattr(research.anthropic, "AsyncAnthropic", anthropic)
     with TestClient(app) as client:
-        response = client.post("/api/deep-dive", json={
-            "trip": TRIP, "brief": CLAUDE_BRIEF, "departure": "2026-12-12T07:55:00-08:00",
-        })
-
+        response = client.post("/api/deep-dive", json={"trip": TRIP, "brief": CLAUDE_BRIEF,
+                                                       "departure": "2027-01-02T18:00:00-08:00"})
     assert response.status_code == 200
-    data = response.json()
-    assert data["report"] == "Check the sailing [1]." and data["bullets"] == bullets
-    assert data["sources"][0]["url"] == WSF_URL and not data["simulated"]
-    request = sdk_client.research.call_args.kwargs
-    assert request["model"] == "mini"
-    assert all(text in request["input"] for text in [TRIP, ITEM["title"], "2026-12-12"])
-    assert [call.args for call in sdk_client.get_research.call_args_list] == [("test",), ("test",)]
-    assert messages.create.call_args.kwargs["model"] == "claude-test-model"
-
-    bullets[0] = {"text": "Unverified claim.", "citations": [2]}
-    messages.create.return_value = tool_call("deep_dive_summary", {"bullets": bullets}, "bad-summary")
-    sdk_client.get_research.side_effect = None
-    sdk_client.get_research.return_value = {
-        "status": "completed", "content": data["report"], "sources": [{"url": WSF_URL}],
-    }
-    with TestClient(app) as client:
-        fallback = client.post("/api/deep-dive", json={"trip": TRIP, "brief": CLAUDE_BRIEF}).json()
-    assert fallback["report"] == data["report"] and fallback["bullets"] == []
+    result = response.json()
+    assert len(runs(http, travel_data.SEARCH)) == 3
+    assert runs(http, travel_data.FETCH)[0]["body"]["urls"] == [NEWS_URL]
+    assert result["sources"] == [{"number": 1, "title": NEWS_RESULT["title"], "url": NEWS_URL,
+                                  "monid_provider": "TinyFish"}]
+    assert result["bullets"] == (summary["bullets"] if valid else [])
+    assert "[1]" in result["report"]
+    assert sum(step["spent_usd"] for step in result["monid_trace"]) == 0
+    context = json.loads(messages.call_args.kwargs["messages"][0]["content"])
+    assert context["trip_context"]["departure_date_pt"] == "2027-01-02"
+    assert context["sources"][0]["text"] == NEWS_RESULT["content"]
 
 
-def test_deep_dive_times_out_gracefully(monkeypatch):
-    monkeypatch.setenv("TAVILY_API_KEY", "tavily-test")
+def test_deep_dive_requires_source_results(monkeypatch, sdk):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
-    tavily = MagicMock()
-    monkeypatch.setattr(research, "TavilyClient", tavily)
-    monkeypatch.setattr(research, "BUDGET_SECONDS", 0.1)
-    sdk_client = tavily.return_value.__enter__.return_value
-    sdk_client.research.return_value = {"request_id": "test", "status": "pending"}
     with TestClient(app) as client:
         response = client.post("/api/deep-dive", json={"trip": TRIP, "brief": CLAUDE_BRIEF})
-        assert response.status_code == 504
-        assert "taking longer" in response.json()["detail"]
-        token = response.headers["X-Radar-Research-Resume"]
-        tampered = client.post("/api/deep-dive", json={
-            "trip": TRIP + " tomorrow", "brief": CLAUDE_BRIEF, "resume_token": token,
-        })
-        assert tampered.status_code == 422
-
-        sdk_client.get_research.return_value = {
-            "status": "completed", "content": "Check the sailing [1].", "sources": [{"url": WSF_URL}],
-        }
-        monkeypatch.setattr(research, "summarize", AsyncMock(return_value=[]))
-        resumed = client.post("/api/deep-dive", json={
-            "trip": TRIP, "brief": CLAUDE_BRIEF, "resume_token": token,
-        })
-        assert resumed.status_code == 200
-        assert resumed.json()["report"] == "Check the sailing [1]."
-    sdk_client.research.assert_called_once()
-    sdk_client.get_research.assert_called_once_with("test")
+    assert response.status_code == 502
+    assert "source links" in response.json()["detail"]
 
 
 def test_demo_clear_trip_has_no_plan_b(monkeypatch, sdk):
-    _, tavily, claude = sdk
+    _, http, claude = sdk
     monkeypatch.setenv("RADAR_FAKE_LLM", "1")
-    tavily.extract.side_effect = None
-    tavily.extract.return_value = {
-        "results": [{"url": source["url"], "raw_content": "## Travel updates"} for source in core.SOURCES],
-    }
-    with TestClient(app) as client:
-        response = client.post("/api/radar", json={"trip": TRIP})
-    assert response.status_code == 200
-    assert response.json()["brief"]["status"] == "clear"
-    assert response.json()["brief"]["plan_b"] is None
+    result = core.radar("West Seattle to downtown Seattle 7:55 am")
+    assert result["brief"]["status"] == "clear"
+    assert result["brief"]["plan_b"] is None
+    http.assert_not_called()
     claude.messages.create.assert_not_called()
 
 
@@ -389,9 +345,13 @@ def test_demo_alternatives_for_common_routes(monkeypatch, sdk, trip, route):
 
 
 def test_extract_failure_preserves_the_previous_hash(monkeypatch, sdk):
-    state, _, _ = sdk
-    monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+    state, _, claude = sdk
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
     state["extract_fails"] = True
+    claude.messages.create.side_effect = [
+        tool_call("check_official_sources", {}, "official"),
+        tool_call("submit_brief", {**CLAUDE_BRIEF, "status": "watch"}, "submit"),
+    ] * 2
     with TestClient(app) as client:
         response = client.post("/api/radar", json={"trip": TRIP, "prev": {"wsf": "old"}})
         assert response.status_code == 200
@@ -407,10 +367,9 @@ def test_extract_failure_preserves_the_previous_hash(monkeypatch, sdk):
 
 
 def test_claude_drives_sdk_tools_and_checks_citations(monkeypatch, sdk):
-    state, tavily, claude = sdk
+    state, http, claude = sdk
     state["news"] = [NEWS_RESULT]
     state["alternatives"] = [ALTERNATIVE_RESULT, {"url": "javascript:alert(1)"}]
-    monkeypatch.setenv("TAVILY_API_KEY", "tavily-test")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
     news_item = {**ITEM, "title": NEWS_RESULT["title"], "mode": "bridge", "source_url": NEWS_URL,
                  "source_id": "untrusted-id"}
@@ -446,31 +405,25 @@ def test_claude_drives_sdk_tools_and_checks_citations(monkeypatch, sdk):
     assert result["demo_mode"] is False
     assert result["brief"]["plan_b"] == PLAN_B
     assert [row["tool"] for row in result["trace"]] == [
-        "check_official_sources", "check_weather", "search_hazards", "search_events", "search_events",
+        "check_official_sources", "check_weather", "search_hazards", "search_local_news", "search_events",
         "search_local_news", "extract_page",
         "find_alternatives", "submit_brief",
     ]
     assert all(row["args_summary"] and row["ms"] >= 0 for row in result["trace"])
     assert [row["result_count"] for row in result["trace"][5:7]] == [1, 1]
-    assert tavily.extract.call_args.kwargs["urls"] == [NEWS_URL]
-    hazard_search, news_search, alternative_search = [
-        call.kwargs for call in tavily.search.call_args_list if call.kwargs.get("topic") != "general"
-    ]
-    assert hazard_search["time_range"] == "day"
-    assert hazard_search["include_domains"] == list(weather.HAZARD_DOMAINS)
-    assert news_search["query"] == "SR 520 closure"
-    assert news_search["time_range"] == "day"
-    assert news_search["include_domains"] == ["wsdot.wa.gov"]
+    assert runs(http, travel_data.FETCH)[-1]["body"]["urls"] == [NEWS_URL]
+    hazard_search, alternative_search = [call["queryParams"] for call in runs(http, travel_data.SEARCH)]
+    assert hazard_search["recency_minutes"] == 1440
+    assert hazard_search["include_domains"] == ",".join(weather.HAZARD_DOMAINS)
+    assert runs(http, travel_data.NEWS)[-1]["body"]["query"] == "SR 520 closure when:1d"
     assert TRIP in alternative_search["query"] and "7:55 sailing cancelled" in alternative_search["query"]
-    assert alternative_search["time_range"] == "month"
-    assert alternative_search["include_domains"] == list(core.ALTERNATIVE_DOMAINS)
-    core.TavilyClient.assert_called_once_with(api_key="tavily-test")
+    assert alternative_search["include_domains"] == ",".join(core.ALTERNATIVE_DOMAINS)
     assert core.anthropic.Anthropic.call_args.kwargs["api_key"] == "claude-test"
 
     assert history[0]["model"] == "claude-haiku-5-5"
     assert history[0]["tool_choice"]["name"] == "check_official_sources"
-    assert all(not spec["name"].startswith("monid_") for turn in history for spec in turn["tools"])
-    assert "monid_trace" not in result
+    assert "monid_run" in {spec["name"] for spec in history[1]["tools"]}
+    assert len([row for row in result["monid_trace"] if row["step"] == "run"]) == 7
     assert json.loads(history[0]["messages"][0]["content"]) == {"user_trip": TRIP}
     official = history[1]["messages"][-1]["content"][0]
     assert official["tool_use_id"] == "official"
@@ -492,7 +445,7 @@ def test_claude_drives_sdk_tools_and_checks_citations(monkeypatch, sdk):
 def test_claude_receives_weather_and_only_official_hazards_are_published(monkeypatch, sdk):
     from datetime import datetime, timedelta
 
-    state, tavily, claude = sdk
+    state, http, claude = sdk
     monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
     departure = weather.departure_time(TRIP, datetime.now(weather.PT))
     start = departure.replace(minute=0)
@@ -531,7 +484,7 @@ def test_claude_receives_weather_and_only_official_hazards_are_published(monkeyp
     ]
 
     result = core.radar(TRIP)
-    assert tavily.search.call_count == 3
+    assert len(runs(http)) == 4
     context = json.loads(claude.messages.create.call_args.kwargs["messages"][-1]["content"][0]["content"])
     assert context["weather"][0]["gust_mph"] == 40
     assert context["nws_alerts"][0]["description"] == "Gusts to 40 mph."
@@ -549,14 +502,11 @@ def test_claude_receives_weather_and_only_official_hazards_are_published(monkeyp
 
 def test_event_search_uses_departure_date_and_caches_across_trips(monkeypatch, sdk):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
-    state, tavily, claude = sdk
+    state, http, claude = sdk
     source = "https://www.lumenfield.com/events/sounders-home-match"
     official_event = {"url": source, "title": "Seattle Sounders vs. Portland Timbers",
                       "content": "Home match at Lumen Field on July 10, 2027 at 7:30 PM PT."}
-    state["events"].update({
-        "lumenfield.com": [official_event, {**official_event, "url": "https://lumenfield.com.fake.test"}],
-        "climatepledgearena.com": core.tavily_errors.TimeoutError(6),
-    })
+    state["events"] = [{**official_event, "venue": {"name": "Lumen Field"}}]
     event = {"name": official_event["title"], "venue": "Lumen Field", "start": "2027-07-10T19:30:00-07:00",
              "est_end": "2027-07-10T21:45:00-07:00", "impact": "high", "source_url": source,
              "advice": "Take an earlier sailing to avoid the post-match walk-on queue at Colman Dock."}
@@ -572,7 +522,6 @@ def test_event_search_uses_departure_date_and_caches_across_trips(monkeypatch, s
                 ]}
     claude.messages.create.side_effect = [
         tool_call("check_official_sources", {}, "official"),
-        tool_call("extract_page", {"url": source}, "no-event-extract"),
         tool_call("find_alternatives", {"trip": TRIP, "problem": "Post-match ferry crowds"}, "alternatives"),
         tool_call("submit_brief", reported, "submit"),
         tool_call("check_official_sources", {}, "same-date"),
@@ -582,48 +531,44 @@ def test_event_search_uses_departure_date_and_caches_across_trips(monkeypatch, s
     ]
 
     def searches():
-        return [call.kwargs for call in tavily.search.call_args_list if call.kwargs.get("topic") == "general"]
+        return [call["queryParams"]["q"] for call in runs(http, travel_data.EVENTS)]
 
     result = core.radar("Seattle to Bainbridge ferry July 10, 2027 at 9:45 pm")
-    assert len(searches()) == 2 and tavily.extract.call_count == 1
-    assert all("2027-07-10" in call["query"] and call["search_depth"] == "basic" for call in searches())
-    assert {tuple(call["include_domains"]) for call in searches()} == {group[2] for group in core.EVENT_SEARCHES}
+    assert len(searches()) == 1 and len(runs(http, travel_data.FETCH)) == 1
+    assert "July 10, 2027" in searches()[0] and all(venue in searches()[0] for venue in core.VENUES)
     context = json.loads(claude.messages.create.call_args.kwargs["messages"][2]["content"][0]["content"])
-    stadiums, others = context["seattle_events"]["searches"]
+    schedule, = context["seattle_events"]["searches"]
     assert context["seattle_events"]["date"] == "2027-07-10"
-    assert stadiums["ok"] and [row["url"] for row in stadiums["results"]] == [source]
-    assert not others["ok"]
+    assert schedule["ok"] and [row["url"] for row in schedule["results"]] == [source]
     assert result["brief"]["events"] == [event]
     assert result["brief"]["status"] == "watch" and "crowds" in result["brief"]["headline"]
     assert result["brief"]["plan_b"] == plan
 
-    state["events"]["climatepledgearena.com"] = []
     same_day = core.radar("West Seattle to downtown Seattle 7/10/2027 22:00")
-    assert len(searches()) == 3
-    assert searches()[-1]["include_domains"][0] == "climatepledgearena.com"
+    assert len(searches()) == 1
     assert same_day["brief"]["status"] == "watch" and same_day["brief"]["advice"] == [event["advice"]]
     next_day = core.radar("Seattle to Bainbridge ferry 2027-07-11 at 9:45 pm")
-    assert len(searches()) == 5
-    assert all("2027-07-11" in call["query"] for call in searches()[-2:])
+    assert len(searches()) == 2 and "July 11, 2027" in searches()[-1]
     assert next_day["brief"]["events"] == []
 
 
 def test_budget_finishes_with_structured_tool_for_model_override(monkeypatch, sdk):
-    _, tavily, claude = sdk
+    _, http, claude = sdk
     monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
     monkeypatch.setenv("RADAR_MODEL", "claude-sonnet-5-5")
+    monkeypatch.setattr(core, "MAX_TOOL_TURNS", 0)  # Six turns with dynamic Monid tools.
     steps = [tool_call("check_official_sources", {}, "official")]
     text_response = MagicMock()
     text_response.content = [TextBlock(type="text", text=json.dumps(CLAUDE_BRIEF))]
-    for n in range(core.MAX_TOOL_TURNS - 3):
+    for n in range(3):
         steps.append(tool_call("search_local_news", {"query": "Bainbridge ferry"}, f"search-{n}"))
     steps.extend([text_response, tool_call("submit_brief", CLAUDE_BRIEF, "submit")])
     claude.messages.create.side_effect = steps
 
     result = core.radar(TRIP)
     assert result["brief"]["status"] == "disrupted"
-    assert claude.messages.create.call_count == core.MAX_TOOL_TURNS
-    assert tavily.search.call_count == 4
+    assert claude.messages.create.call_count == 6
+    assert len(runs(http, travel_data.NEWS)) == 2
     first, *_, last = claude.messages.create.call_args_list
     assert first.kwargs["model"] == "claude-sonnet-5-5"
     assert first.kwargs["tool_choice"]["type"] == last.kwargs["tool_choice"]["type"] == "auto"
@@ -640,7 +585,19 @@ def test_budget_finishes_with_structured_tool_for_model_override(monkeypatch, sd
 def test_time_budget_forces_submission(monkeypatch, sdk):
     _, _, claude = sdk
     monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
-    monkeypatch.setattr(core, "CLAUDE_BUDGET_SECONDS", -1)
+    start_sources = core.TripCheck.start_trip_sources
+
+    def finish_late(check, *args):
+        collect = start_sources(check, *args)
+
+        def collect_late():
+            result = collect()
+            monkeypatch.setattr(core, "monotonic", lambda: check.tool_deadline + 1)
+            return result
+
+        return collect_late
+
+    monkeypatch.setattr(core.TripCheck, "start_trip_sources", finish_late)
     claude.messages.create.side_effect = [
         tool_call("check_official_sources", {}, "official"),
         tool_call("submit_brief", CLAUDE_BRIEF, "submit"),
@@ -650,13 +607,14 @@ def test_time_budget_forces_submission(monkeypatch, sdk):
 
 
 def test_alternative_search_uses_only_remaining_budget(monkeypatch, sdk):
-    _, tavily, claude = sdk
+    _, http, claude = sdk
     monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
     now = [0]
     monkeypatch.setattr(core, "monotonic", lambda: now[0])
+    monkeypatch.setattr(monid, "monotonic", lambda: now[0])
 
     def alternatives(**_):
-        now[0] = core.CLAUDE_BUDGET_SECONDS - 2
+        now[0] = core.CHECK_SECONDS - core.FINAL_BRIEF_SECONDS - 2
         return tool_call("find_alternatives", {"trip": TRIP, "problem": "Cancellation"}, "alternatives")
 
     steps = iter([
@@ -666,7 +624,7 @@ def test_alternative_search_uses_only_remaining_budget(monkeypatch, sdk):
     ])
     claude.messages.create.side_effect = lambda **kwargs: next(steps)(**kwargs)
     assert core.radar(TRIP)["brief"]["plan_b"] is None
-    assert tavily.search.call_args.kwargs["timeout"] == 2
+    assert http.call_args.kwargs["timeout"].total == 2
 
 
 def test_missing_claude_key_has_a_useful_error(sdk):
@@ -674,7 +632,7 @@ def test_missing_claude_key_has_a_useful_error(sdk):
         response = client.post("/api/radar", json={"trip": TRIP})
     assert response.status_code == 503
     assert "ANTHROPIC_API_KEY" in response.json()["detail"]
-    core.TavilyClient.assert_not_called()
+    sdk[1].assert_not_called()
 
 
 def test_simulated_disruption_is_explicit_and_provider_free(monkeypatch, sdk):
@@ -687,7 +645,7 @@ def test_simulated_disruption_is_explicit_and_provider_free(monkeypatch, sdk):
         assert result["brief"]["status"] == "disrupted"
         assert result["brief"]["departure_is_night"] is False
         assert result["trace"] == []
-    core.TavilyClient.assert_not_called()
+    sdk[1].assert_not_called()
 
 
 def test_brief_ui_streams_demo_components_from_the_radar_result(monkeypatch):
@@ -834,7 +792,7 @@ def test_offline_demo_streams_weather_and_hazards(monkeypatch):
     monkeypatch.setenv("RADAR_FAKE_LLM", "1")
     now = core.DEMO_DEPARTURE.replace(hour=6)
     monkeypatch.setattr(core, "datetime", MagicMock(now=lambda tz: now.astimezone(tz)))
-    for owner, name in [(core, "TavilyClient"), (core.anthropic, "Anthropic"), (weather.requests, "get")]:
+    for owner, name in [(monid.requests, "request"), (core.anthropic, "Anthropic"), (weather.requests, "get")]:
         monkeypatch.setattr(owner, name, MagicMock(side_effect=AssertionError("Unexpected network access")))
     with TestClient(app) as client:
         disrupted = client.post("/api/radar", json={"trip": TRIP}).json()
@@ -926,17 +884,10 @@ def test_rate_limit_returns_429(monkeypatch):
 
 
 def test_claude_monid_flow_records_trace_and_accepts_cited_evidence(monkeypatch, sdk):
-    _, _, claude = sdk
     monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
-    monkeypatch.setenv("MONID_API_KEY", "monid-test")
-    gateway = MagicMock()
-    monkeypatch.setattr(monid, "MonidClient", lambda _: gateway)
+    state, http, claude = sdk
+    state["news"] = [NEWS_RESULT]
     selected = {"provider": "crawl4ai", "endpoint": "/google/news"}
-    price = {"type": "PER_CALL", "amount": {"value": "0.00012", "currency": "USD"}}
-    gateway.discover.return_value = {"results": [{**selected, "price": price}]}
-    gateway.inspect.return_value = {**selected, "providerName": "Crawl4AI", "price": price,
-                                    "summary": "Search local news.", "inputSchema": {"type": "object"}}
-    gateway.run.return_value = {"output": {"results": [{"title": NEWS_RESULT["title"], "url": NEWS_URL}]}}
     reason = "Check whether road work affects the approach."
     claude.messages.create.side_effect = [
         tool_call("check_official_sources", {}, "official"),
@@ -951,7 +902,7 @@ def test_claude_monid_flow_records_trace_and_accepts_cited_evidence(monkeypatch,
         response = client.post("/api/radar", json={"trip": TRIP})
     assert response.status_code == 200
     result = response.json()
-    discover, inspect, run = result["monid_trace"]
+    discover, inspect, run = result["monid_trace"][-3:]
     assert [row["step"] for row in (discover, inspect, run)] == ["discover", "inspect", "run"]
     assert discover["candidates"][0]["endpoint"] == "/google/news"
     assert inspect["reason"] == reason
@@ -960,7 +911,7 @@ def test_claude_monid_flow_records_trace_and_accepts_cited_evidence(monkeypatch,
     assert result["sources"][-1]["monid_provider"] == "Crawl4AI"
     assert result["sources"][-1]["urls"] == [NEWS_URL]
     assert "discover" in claude.messages.create.call_args.kwargs["system"]
-    gateway.run.assert_called_once()
+    assert len(runs(http, travel_data.NEWS)) == 2
 
 
 def test_fake_monid_preview_streams_trace_and_handles_rechecks(monkeypatch):

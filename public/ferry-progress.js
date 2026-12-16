@@ -8,16 +8,16 @@ const claudeStages = {
   submit_brief: "Preparing your trip brief…",
 };
 
-export function ferryStageLabel({ tool, context }) {
+export function ferryStageLabel({ tool, endpoint, context }) {
   if (tool === "claude tool_use") return claudeStages[context];
-  if (tool === "tavily.extract") {
+  if (tool !== "monid.run") return;
+  if (endpoint === "/free/fetch") {
     return context === "Official travel advisories" ? "Reading official travel advisories…" : "Reading a travel update…";
   }
-  if (tool === "tavily.search") {
-    if (context.startsWith("Puget Sound commute hazards")) return "Scanning Puget Sound bridges…";
-    if (context.startsWith("Seattle major home games")) return "Checking Seattle event schedules…";
-    return "Looking for local travel updates…";
-  }
+  if (endpoint === "/google/events") return "Checking Seattle event schedules…";
+  if (context === "Official commute hazards") return "Scanning Puget Sound bridges…";
+  if (context === "Plan B search") return claudeStages.find_alternatives;
+  return claudeStages.search_local_news;
 }
 
 export function createFerryProgress(visual) {
