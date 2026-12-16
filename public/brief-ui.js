@@ -145,7 +145,7 @@ function CoverageRing({ feeds, available, streaming, onClick }) {
       h("span", { className: "mono" }, "Official pages")));
 }
 
-function briefBindings({ brief, sources = [], trip = "", snapshot = {}, demo_sample: sample }, citations) {
+function briefBindings({ brief, sources = [], trip = "", snapshot = {}, demo_sample: sample, monid_trace = [] }, citations) {
   const [verdict, tone] = verdicts[brief.status];
   const plan = brief.status === "clear" ? null : brief.plan_b;
   const departure = tripDeparture(trip);
@@ -156,17 +156,41 @@ function briefBindings({ brief, sources = [], trip = "", snapshot = {}, demo_sam
   }));
   const available = feeds.filter(({ ok }) => ok).length;
   const missing = feeds.filter(({ ok }) => !ok).map(({ name }) => name);
-  const citation = (url, text, label) => {
+  const monidByUrl = new Map(sources.filter((source) => source.monid_provider)
+    .flatMap((source) => source.urls.map((url) => [url, source.monid_provider])));
+  const citation = (url, text, label, provider = monidByUrl.get(url)) => {
     const href = citations.get(url);
-    return href
-      ? h("a", { href, target: "_blank", rel: "noopener noreferrer", "aria-label": label }, text)
-      : null;
+    const link = href && h("a", { href, target: "_blank", rel: "noopener noreferrer", "aria-label": label }, text);
+    return link && (provider ? h(Fragment, null, link, monidAttribution(provider)) : link);
   };
   const incidents = (indexes) => [...new Set(indexes)].flatMap((i) =>
     brief.disruptions[i] ? [{ ...brief.disruptions[i], index: i }] : []);
   return { brief, sources, trip, snapshot, sample, verdict, tone, plan, departure, offsets, checkedDeparture,
-    feeds, available, missing, citation, incidents };
+    feeds, available, missing, citation, incidents, monid_trace };
 }
+
+const usd = new Intl.NumberFormat("en-US", {
+  style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 12,
+});
+
+function monidAttribution(provider) {
+  return h("span", { className: "monid-attribution" }, "via Monid · ", provider);
+}
+
+function monidPrice(price) {
+  const amount = price?.amount?.value ?? price?.amount;
+  const currency = price?.amount?.currency ?? price?.currency ?? "USD";
+  const unit = { PER_CALL: "call", PER_RESULT: "result", PER_UNIT: "unit", TIERED: "tiered" }[price?.type];
+  if (!unit || currency !== "USD" || amount == null || !Number.isFinite(Number(amount))) return null;
+  return usd.format(Number(amount)) + " / " + unit;
+}
+
+const monidStatuses = {
+  completed: ["Completed", "ok"], simulated: ["Simulated", "info"], skipped: ["Skipped", "warn"],
+  timeout: ["Timed out", "warn"], insufficient_balance: ["Insufficient balance", "warn"],
+  unauthorized: ["Authorization failed", "cancel"], unavailable: ["Unavailable", "cancel"],
+  invalid_response: ["Invalid response", "cancel"], failed: ["Failed", "cancel"],
+};
 
 function briefLibrary() {
   const define = (name, schema, component) => defineComponent({
@@ -304,6 +328,42 @@ function briefLibrary() {
       h("span", { key: url }, citation(url, `Plan B source ${index + 1} ↗`)))));
   });
 
+  const MonidTrace = define("MonidTrace", {}, () => {
+    const { monid_trace: trace } = useContext(BriefContext);
+    if (!trace.length) return null;
+    const spent = trace.reduce((total, row) => total + (row.spent_usd ?? 0), 0);
+    const simulated = trace.every((row) => row.status === "simulated");
+    const steps = { discover: "Discover", inspect: "Inspect", run: "Run" };
+    return h("section", { className: "generated-panel monid-trace", "aria-label": "Monid live data" },
+      h("div", { className: "monid-trace-heading" },
+        h("h4", null, "Monid live data"),
+        h("span", { className: "monid-total" }, usd.format(spent), simulated ? " spent in preview" : " est. spend")),
+      h("ol", { className: "monid-steps", role: "list", "aria-live": "polite" }, trace.map((row, i) => {
+        const [status, tone] = monidStatuses[row.status] ?? ["Unavailable", "warn"];
+        const price = monidPrice(row.price);
+        return h("li", { key: i, style: { "--monid-step": i } },
+          h("div", { className: "monid-step-heading" },
+            h("strong", null, steps[row.step]), chip(status, tone),
+            price && h("span", { className: "monid-price" }, price),
+            h("span", { className: "monid-latency" }, `${row.ms} ms`)),
+          row.query && h("p", null, row.query),
+          row.provider && h("p", null, h("strong", null, row.provider, " ", row.endpoint)),
+          row.chosen && row.reason && h("p", { className: "monid-reason" }, row.reason),
+          row.estimated_usd != null && row.price?.type !== "PER_CALL" && !row.skipped_reason &&
+            h("p", null, usd.format(row.estimated_usd), " estimated for this run"),
+          row.skipped_reason && h("p", null, row.skipped_reason),
+          row.summary && h("p", { className: row.step === "run" ? "monid-result" : undefined }, row.summary),
+          row.candidates?.length > 0 && h("ul", { className: "monid-candidates", role: "list" },
+            row.candidates.map((candidate, index) => {
+              const selected = trace.some((choice) => choice.chosen && choice.provider === candidate.provider &&
+                choice.endpoint === candidate.endpoint);
+              return h("li", { key: index, "data-chosen": selected || undefined },
+                candidate.providerName || candidate.provider, " ", candidate.endpoint,
+                selected && chip("Selected", "info"));
+            })));
+      })));
+  });
+
   const SourceGrid = define("SourceGrid", {}, () => {
     const { brief, sources, snapshot, plan, citation } = useContext(BriefContext);
     const feeds = sources ?? [];
@@ -343,7 +403,9 @@ function briefLibrary() {
               h("i", { className: "generated-dot", "aria-hidden": true }), state,
               source.ok && h("svg", { className: "generated-source-check", viewBox: "0 0 16 16", "aria-hidden": true },
                 h("path", { d: "m3 8 3 3 7-7", pathLength: 1 }))),
-            citation(source.url, name) ?? h("span", { title: name }, title),
+            citation(source.url, name, undefined, source.monid_provider ?? false) ??
+              h(Fragment, null, h("span", { title: name }, title),
+                source.monid_provider && monidAttribution(source.monid_provider)),
             !source.ok && Object.hasOwn(snapshot, source.id) && h("span", null, "Unavailable now"));
         }),
         Array.from(extra, ([url, name]) => {
@@ -407,9 +469,9 @@ function briefLibrary() {
     });
 
   const children = [SoundMap, StatusRing, IncidentTimeline, ImpactChart, AdviceSteps, PlanSteps, SourceGrid,
-    WeatherStrip, HazardCard, EventCard];
+    WeatherStrip, HazardCard, EventCard, MonidTrace];
   const Card = define("Card", {
-    children: z.array(z.union(children.map((child) => child.ref))).max(10),
+    children: z.array(z.union(children.map((child) => child.ref))).max(11),
     buttons: z.array(ActionButton.ref).max(4),
     pane: reactive(z.enum(["map", "timeline", "sources"])),
     offset: reactive(z.number().int().min(firstOffset).max(lastOffset).multipleOf(offsetStep)),
@@ -425,7 +487,7 @@ function briefLibrary() {
     const minutes = choices.includes(offset.value) ? offset.value : choices[0];
     const inPane = (node, key) => key === "sources" ? node.typeName === "SourceGrid"
       : key === "timeline" ? ["IncidentTimeline", "ImpactChart"].includes(node.typeName)
-        : ["SoundMap", "PlanSteps", "AdviceSteps", "HazardCard", "WeatherStrip", "EventCard"].includes(node.typeName);
+        : ["SoundMap", "PlanSteps", "AdviceSteps", "HazardCard", "WeatherStrip", "EventCard", "MonidTrace"].includes(node.typeName);
     const visibleTabs = tabs.filter(([key]) => key !== "timeline" || props.children?.some((node) => inPane(node, key)));
     const active = visibleTabs.some(([key]) => key === pane.value) ? pane.value : "map";
     return h("div", { className: "generated-card tone-" + tone, "data-verdict": brief.status },
@@ -503,7 +565,7 @@ async function* briefEvents(path, body, signal) {
 }
 
 const MAX_PROGRAM = 16000;
-const visualRefs = "(?:map|status|events|hazards|weather|alternate|timeline|impact|advice|sources)";
+const visualRefs = "(?:map|status|events|hazards|weather|alternate|timeline|impact|advice|monid|sources)";
 const buttonRefs = "(?:plan|later|explain|coverage)";
 const refs = (name) => String.raw`\[\s*(?:${name}(?:\s*,\s*${name})*)?\s*\]`;
 const numbers = refs("(?:[0-9]|1[01])");
@@ -523,6 +585,7 @@ const initialRules = {
   impact: new RegExp(String.raw`^ImpactChart\(${numbers}\)$`),
   advice: /^AdviceSteps\(\)$/,
   sources: /^SourceGrid\(\)$/,
+  monid: /^MonidTrace\(\)$/,
   plan: /^ActionButton\(@BriefAction\("plan",\s*0\)\)$/,
   later: /^ActionButton\(@BriefAction\("departure",\s*0\)\)$/,
   explain: /^ActionButton\(@BriefAction\("explain",\s*(?:[0-9]|1[01])\)\)$/,
@@ -587,6 +650,7 @@ function checkLayout(card, statements, result, editing = false) {
   const conditions = { events: brief.events, hazards: brief.hazards, weather: brief.weather };
   const plan = brief.status !== "clear" && brief.plan_b;
   const required = ["map", "status", "sources"];
+  if (result.monid_trace?.length) required.push("monid");
   if (!editing) {
     required.push("later", "coverage");
     for (const [name, items] of Object.entries(conditions)) if (items?.length) required.push(name);
@@ -604,6 +668,7 @@ function checkLayout(card, statements, result, editing = false) {
   if (!["reply", ...stateNames].every((name) => statements.has(name)) ||
       required.some((name) => !visible.includes(name)) ||
       new Set(visible).size !== visible.length || unavailablePanel || invalidIndexes ||
+      (!result.monid_trace?.length && children.includes("monid")) ||
       (explain && !brief.disruptions[Number(explain[1])]) ||
       (!plan && (visible.includes("alternate") || visible.includes("plan")))) {
     throw new Error("OpenUI brief is missing required content or references unavailable evidence");
@@ -611,7 +676,8 @@ function checkLayout(card, statements, result, editing = false) {
 }
 
 function changedEvidence(previous, next) {
-  const data = ({ brief, sources, snapshot, trip }) => ({
+  const data = ({ brief, sources, snapshot, trip, monid_trace }) => ({
+    monid: monid_trace,
     map: [trip, brief.disruptions, brief.hazards, brief.events, brief.plan_b],
     status: [brief.status, brief.headline, sources, brief.status === "clear" && brief.advice],
     timeline: [trip, brief.disruptions],
@@ -739,7 +805,7 @@ export async function renderBriefUI(container, result, citations, signal, callba
   }
 
   async function generate(next, operationSignal, progressive) {
-    const program = await stream({ brief: next.brief, trip: next.trip }, (partial) => {
+    const program = await stream({ brief: next.brief, trip: next.trip, monid_trace: next.monid_trace }, (partial) => {
       const statements = checkedStatements(partial, initialRules, "root");
       const parsed = parser.parse(partial);
       const last = Array.from(statements.values()).at(-1);
@@ -788,7 +854,8 @@ export async function renderBriefUI(container, result, citations, signal, callba
       const program = liveProgram();
       const previous = checkedStatements(program, committedRules);
       const previousMap = result.trip === next.trip ? previous.get("map") : null;
-      const body = { program, brief: next.brief, trip: next.trip, departure: next.brief.departure ?? null };
+      const body = { program, brief: next.brief, trip: next.trip, departure: next.brief.departure ?? null,
+        monid_trace: next.monid_trace };
       const path = editing ? "/api/brief-ui/edit" : "/api/brief-ui/patch";
       let updated, statements, editedTrip;
 

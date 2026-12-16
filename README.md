@@ -89,6 +89,27 @@ python -m pytest -q
 
 The optional mobile browser checks require Playwright and its WebKit browser.
 
+### Monid live data
+
+When a trip needs coverage beyond Tavily, Claude can use Monid to look up live data such as venue events, transit news, road incidents, and places. Rainier discovers candidate tools, inspects the chosen endpoint's schema and price, and checks the per-run cap before calling it. In the Generative view, **Monid live data** shows the candidates, Claude's reason for choosing one, the price and outcome of each step, and estimated spend for the check. Citations identify the Monid provider.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `MONID_API_KEY` | Enables live Monid tools in Claude trip checks. Leave blank to use the Claude and Tavily flow. |
+| `MONID_MAX_RUN_USD` | Maximum estimated cost per run in USD. Defaults to `0.02`. |
+| `MONID_MAX_RUNS_PER_CHECK` | Maximum run attempts per trip check, including upstream errors. Defaults to `2`. Set to `0` to allow discovery and inspection only. |
+| `RADAR_FAKE_MONID=1` | Shows a simulated SerpApi events trace and disables live Monid calls. |
+
+Discovery and inspection are free and cached for one hour. The price check uses the inspected USD rate, any setup fees, and the bounded input count for per-result or per-unit pricing. At the defaults, the estimated budget is at most $0.04 per trip check. Rainier counts potentially billed timeouts in the spend estimate.
+
+For a key-free preview, run the command below and choose the **Bainbridge → Seattle** demo trip to see the event citation.
+
+```sh
+RADAR_FAKE_LLM=1 RADAR_FAKE_MONID=1 python -m uvicorn api.index:app --port 8000
+```
+
+*Screenshot placeholder for the Monid trace in Rainier's Generative view.*
+
 ### Deploy to Vercel
 
 Import the repository with the repository root as the project root. Choose **Other** to use the checked-in [Vercel configuration](vercel.json), which builds the FastAPI function and serves `public/` as static assets without a frontend build. Set the live keys in the project's environment variables, or set `RADAR_FAKE_LLM=1` for a fixture deployment. Deploy through the dashboard or run `vercel --prod` from a linked project. [Vercel Python runtime](https://vercel.com/docs/functions/runtimes/python)

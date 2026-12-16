@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from api.brief_ui import FollowUp, fake_document, layout_input
 from api.index import app
-from api import weather
+from api import brief_ui, monid, weather
 
 core = importlib.import_module("api.radar")
 research = importlib.import_module("api.deep_dive")
@@ -70,7 +70,8 @@ PLAN_B = {
 @pytest.fixture(autouse=True)
 def reset_config(monkeypatch):
     monkeypatch.setattr(core, "_feed_cache", {})
-    for name in ("TAVILY_API_KEY", "ANTHROPIC_API_KEY", "RADAR_FAKE_LLM", "RADAR_MODEL"):
+    for name in ("TAVILY_API_KEY", "ANTHROPIC_API_KEY", "RADAR_FAKE_LLM", "RADAR_MODEL",
+                 "MONID_API_KEY", "MONID_MAX_RUN_USD", "MONID_MAX_RUNS_PER_CHECK", "RADAR_FAKE_MONID"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -468,6 +469,8 @@ def test_claude_drives_sdk_tools_and_checks_citations(monkeypatch, sdk):
 
     assert history[0]["model"] == "claude-haiku-5-5"
     assert history[0]["tool_choice"]["name"] == "check_official_sources"
+    assert all(not spec["name"].startswith("monid_") for turn in history for spec in turn["tools"])
+    assert "monid_trace" not in result
     assert json.loads(history[0]["messages"][0]["content"]) == {"user_trip": TRIP}
     official = history[1]["messages"][-1]["content"][0]
     assert official["tool_use_id"] == "official"
@@ -920,3 +923,79 @@ def test_rate_limit_returns_429(monkeypatch):
     index._hits.clear()
     assert 429 not in codes[:2]
     assert codes[2] == 429
+
+
+def test_claude_monid_flow_records_trace_and_accepts_cited_evidence(monkeypatch, sdk):
+    _, _, claude = sdk
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
+    monkeypatch.setenv("MONID_API_KEY", "monid-test")
+    gateway = MagicMock()
+    monkeypatch.setattr(monid, "MonidClient", lambda _: gateway)
+    selected = {"provider": "crawl4ai", "endpoint": "/google/news"}
+    price = {"type": "PER_CALL", "amount": {"value": "0.00012", "currency": "USD"}}
+    gateway.discover.return_value = {"results": [{**selected, "price": price}]}
+    gateway.inspect.return_value = {**selected, "providerName": "Crawl4AI", "price": price,
+                                    "summary": "Search local news.", "inputSchema": {"type": "object"}}
+    gateway.run.return_value = {"output": {"results": [{"title": NEWS_RESULT["title"], "url": NEWS_URL}]}}
+    reason = "Check whether road work affects the approach."
+    claude.messages.create.side_effect = [
+        tool_call("check_official_sources", {}, "official"),
+        tool_call("monid_discover", {"query": "SR 520 closures"}, "discover"),
+        tool_call("monid_inspect", {**selected, "reason": reason}, "inspect"),
+        tool_call("monid_run", {**selected, "reason": reason, "input": {"query": "SR 520 closures"}}, "run"),
+        tool_call("submit_brief", {**CLAUDE_BRIEF, "disruptions": [
+            {**ITEM, "title": NEWS_RESULT["title"], "mode": "road", "source_url": NEWS_URL, "source_id": "monid-1"},
+        ]}, "submit"),
+    ]
+    with TestClient(app) as client:
+        response = client.post("/api/radar", json={"trip": TRIP})
+    assert response.status_code == 200
+    result = response.json()
+    discover, inspect, run = result["monid_trace"]
+    assert [row["step"] for row in (discover, inspect, run)] == ["discover", "inspect", "run"]
+    assert discover["candidates"][0]["endpoint"] == "/google/news"
+    assert inspect["reason"] == reason
+    assert run["spent_usd"] == 0.00012 and run["summary"] == NEWS_RESULT["title"]
+    assert result["brief"]["disruptions"][0]["source_id"] == "monid-1"
+    assert result["sources"][-1]["monid_provider"] == "Crawl4AI"
+    assert result["sources"][-1]["urls"] == [NEWS_URL]
+    assert "discover" in claude.messages.create.call_args.kwargs["system"]
+    gateway.run.assert_called_once()
+
+
+def test_fake_monid_preview_streams_trace_and_handles_rechecks(monkeypatch):
+    monkeypatch.setenv("RADAR_FAKE_LLM", "1")
+    monkeypatch.setenv("RADAR_FAKE_MONID", "1")
+    monkeypatch.setenv("MONID_API_KEY", "unused")
+    gateway = MagicMock(side_effect=AssertionError("Preview must not create a live Monid client"))
+    monkeypatch.setattr(monid, "MonidClient", gateway)
+    monkeypatch.setattr(brief_ui.asyncio, "sleep", AsyncMock())
+    with TestClient(app) as client:
+        result = client.post("/api/radar", json={"trip": TRIP}).json()
+        assert result["monid_trace"][-1]["status"] == "simulated"
+        assert sum(row["spent_usd"] for row in result["monid_trace"]) == 0
+        assert result["sources"][-1]["monid_provider"] == "SerpApi"
+        layout = {"brief": result["brief"], "trip": TRIP, "monid_trace": result["monid_trace"]}
+        text = "".join(layout_events(client.post("/api/brief-ui", json=layout)))
+        assert "monid, sources" in text.splitlines()[0]
+        assert "monid = MonidTrace()\n" in text
+        patch = layout_events(client.post("/api/brief-ui/patch",
+                                          json={**layout, "monid_trace": [], "program": text}))
+        assert patch[0].startswith("root = Card(") and "monid" not in patch[0]
+    gateway.assert_not_called()
+
+
+def test_live_openui_prompt_receives_monid_trace_flag(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "claude-test")
+    captured = {}
+
+    async def fake_stream(key, prompt, content, fake_lines, **kwargs):
+        captured.update(prompt=prompt, input=json.loads(content))
+        yield brief_ui.sse(done=True)
+
+    monkeypatch.setattr(brief_ui, "stream_layout", fake_stream)
+    with TestClient(app) as client:
+        response = client.post("/api/brief-ui", json={"brief": CLAUDE_BRIEF, "monid_trace": monid.fake_trace()})
+    assert response.status_code == 200
+    assert captured["input"]["brief"]["monid_trace"] is True
+    assert "monid = MonidTrace()" in captured["prompt"]

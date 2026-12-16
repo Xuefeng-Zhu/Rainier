@@ -21,6 +21,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from requests import RequestException
 from tavily import TavilyClient, errors as tavily_errors
 
+from api import monid
 from api.weather import (
     DEMO_DEPARTURE, DEMO_WIND_TITLE, HAZARD_DOMAINS, Hazard, WeatherCheck, WeatherPoint,
     check_weather, demo_weather, departure_daylight, departure_is_night, departure_time, official_url, trip_points,
@@ -295,6 +296,35 @@ ALTERNATIVES_TOOL = tool("find_alternatives", "Find local ferry, road, and trans
     "trip": {"type": "string", "minLength": 1, "maxLength": 500},
     "problem": {"type": "string", "minLength": 1, "maxLength": 300},
 }, ["trip", "problem"])
+MONID_SYSTEM = """
+- Use Monid when Tavily's coverage lacks route-relevant live traffic or road incidents,
+  event or venue data, maps and places, reviews, or transit data. For Seattle venue
+  schedules and local transit news, search for events and news endpoints first.
+- Call monid_discover, then monid_inspect on a candidate, explaining the choice. Check its
+  pricing and input schema before monid_run. Run only when the data could affect the brief.
+  For per-result or per-unit pricing set a supported input limit and expected_items.
+- Monid results are checked evidence. Cite exact source_urls from successful runs and use
+  their source_id (provider and endpoint are attached by the app). Monid event results can
+  supplement the schedule searches if they meet the same date, venue and timing rules.
+"""
+_MONID_ENDPOINT = {
+    "provider": {"type": "string", "maxLength": 100},
+    "endpoint": {"type": "string", "maxLength": 200},
+    "reason": {"type": "string", "minLength": 1, "maxLength": 160},
+}
+MONID_TOOLS = [
+    tool("monid_discover", "Find Monid endpoints for a gap in live coverage (free).", {
+        "query": {"type": "string", "minLength": 1, "maxLength": 400},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+    }, ["query"]),
+    tool("monid_inspect", "Check a discovered endpoint's schema and pricing (free).",
+         _MONID_ENDPOINT, list(_MONID_ENDPOINT)),
+    tool("monid_run", "Run an inspected endpoint (billed, subject to the check's caps).", {
+        **_MONID_ENDPOINT, "input": {"type": "object"},
+        "expected_items": {"type": "integer", "minimum": 1, "maximum": 10_000,
+                           "description": "Upper bound on billed results or units, when applicable."},
+    }, [*_MONID_ENDPOINT, "input"]),
+]
 SUBMIT_TOOL = {
     "name": "submit_brief", "description": "Submit the finished, cited trip brief.",
     "input_schema": anthropic.transform_schema(BriefSubmission),
@@ -317,6 +347,8 @@ class TripCheck:
         self.progress = progress
         self.simulated = simulated
         self.tavily_calls: set[str] = set()
+        live_monid = monid.live_client() if not simulated else None
+        self.monid = monid.MonidCheck(live_monid) if live_monid else None
 
     def tavily_call(self, tool, context, fetch, *, source_id=None, pages=()):
         # Called inside the cache's fetch callback, so cache hits never look like SDK calls.
@@ -539,6 +571,12 @@ def ask_claude(trip: str, check: TripCheck, key: str) -> Brief:
     deadline = monotonic() + CLAUDE_BUDGET_SECONDS
     searched_alternatives = False
     previous_tools = None
+    max_turns = MAX_TOOL_TURNS
+    system = SYSTEM.format(today=today)
+    if check.monid:
+        max_turns += 6  # Room for two discover, inspect and run sequences.
+        system += MONID_SYSTEM + (f"\nMonid caps for this check: ${check.monid.cap:f} per run, "
+                                 f"{check.monid.max_runs} billed run attempts.\n")
 
     def find_alternatives(trip: str, problem: str) -> dict:
         return check.find_alternatives(trip, problem, deadline=deadline)
@@ -548,15 +586,17 @@ def ask_claude(trip: str, check: TripCheck, key: str) -> Brief:
                 "find_alternatives": find_alternatives}
     try:
         with anthropic.Anthropic(api_key=key, timeout=25, max_retries=0) as client:
-            for turn in range(MAX_TOOL_TURNS):
+            for turn in range(max_turns):
                 if turn == 0:
                     tools = [OFFICIAL_TOOL]
-                elif turn == MAX_TOOL_TURNS - 1 or monotonic() >= deadline:
+                elif turn == max_turns - 1 or monotonic() >= deadline:
                     tools = [SUBMIT_TOOL]
                 else:
                     tools = [SEARCH_TOOL, EXTRACT_TOOL, SUBMIT_TOOL]
                     if not searched_alternatives:
                         tools.insert(2, ALTERNATIVES_TOOL)
+                    if check.monid:
+                        tools.extend(MONID_TOOLS)
 
                 if previous_tools is not None and tools != previous_tools:
                     # Claude signs thinking blocks against the tool list that produced them.
@@ -574,7 +614,7 @@ def ask_claude(trip: str, check: TripCheck, key: str) -> Brief:
                 if len(tools) == 1 and model.startswith(DEFAULT_MODEL):
                     choice = {"type": "tool", "name": tools[0]["name"], "disable_parallel_tool_use": True}
                 response = client.messages.create(
-                    model=model, max_tokens=4000, system=SYSTEM.format(today=today),
+                    model=model, max_tokens=4000, system=system,
                     tools=tools, tool_choice=choice, messages=messages,
                 )
                 calls = [block for block in response.content if block.type == "tool_use"]
@@ -602,7 +642,16 @@ def ask_claude(trip: str, check: TripCheck, key: str) -> Brief:
 
                 failed = False
                 try:
-                    result = handlers[call.name](**call.input)
+                    if check.monid and call.name.startswith("monid_"):
+                        result = check.monid.call(call.name.removeprefix("monid_"), call.input, deadline=deadline)
+                        failed = "error" in result
+                        if "output" in result:
+                            output_json = json.dumps(result["output"])
+                            if len(output_json) > 24_000:
+                                result["output"] = output_json[:24_000]
+                                result["output_truncated"] = True
+                    else:
+                        result = handlers[call.name](**call.input)
                 except (TypeError, ValueError) as exc:
                     if turn == 0:
                         raise ValueError("Claude supplied invalid official-source arguments.") from exc
@@ -733,6 +782,11 @@ def demo_event(departure: datetime) -> Event:
     )
 
 
+def demo_monid_source() -> dict:
+    return {"id": "monid-demo-events", "name": "SerpApi /google/events", "url": DEMO_EVENT_URL,
+            "urls": [DEMO_EVENT_URL], "ok": True, "monid_provider": "SerpApi"}
+
+
 def demo_disruption() -> dict:
     """A simulated check for the demo controls, independent of provider availability."""
     weather, hazards = demo_weather(DEMO_TRIP, windy=False)
@@ -774,8 +828,9 @@ def demo_disruption() -> dict:
         "sources": [
             {**{field: source[field] for field in ("id", "name", "url")}, "ok": source["id"] != "metro"}
             for source in SOURCES
-        ],
+        ] + ([demo_monid_source()] if monid.fake_mode() else []),
         "trace": [],
+        **({"monid_trace": monid.fake_trace()} if monid.fake_mode() else {}),
     }
 
 
@@ -1009,6 +1064,8 @@ def apply_events(brief: Brief, check: TripCheck) -> Brief:
         return brief
     departure_day = check.weather.departure.astimezone(PT).date()
     urls = {row["url"] for search in check.event_searches for row in search["results"]}
+    if check.monid:
+        urls.update(url for source in check.monid.sources for url in source["urls"])
     seen = set()
     events = []
     priority = {"high": 0, "medium": 1, "low": 2}
@@ -1062,11 +1119,20 @@ def radar(
             brief = apply_weather(apply_events(ask_claude(trip, check, akey), check), check)
 
     feeds = list(check.feeds.values())
-    if not any(feed["ok"] for feed in feeds):
+    monid_sources = check.monid.sources if check.monid else []
+    if not monid_sources and not any(feed["ok"] for feed in feeds):
         raise RadarError(503, "The travel feeds are temporarily unavailable. Try Recheck in a moment.")
 
     snapshot, changed = monitor(feeds, prev or {})
     citations = feed_citations(feeds)
+    monid_trace = check.monid.trace if check.monid else []
+    if monid.fake_mode():
+        monid_trace = monid.fake_trace()
+        if is_demo and brief.events:
+            monid_sources = [demo_monid_source()]
+    for source in monid_sources:
+        for url in source["urls"]:
+            citations.setdefault(url, []).append(source["id"])
     disruptions = cited_disruptions(brief, citations, changed)
     baseline = prev or {}
     monitored_sources = [{
@@ -1100,6 +1166,10 @@ def radar(
             *(name.title() for name in ("search", "extract") if name in check.tavily_calls),
             "Monitor", "List",
         ],
-        "sources": [{field: feed[field] for field in ("id", "name", "url", "ok")} for feed in feeds],
+        "sources": [
+            *({field: feed[field] for field in ("id", "name", "url", "ok")} for feed in feeds),
+            *monid_sources,
+        ],
         "trace": check.trace,
+        **({"monid_trace": monid_trace} if monid_trace else {}),
     }

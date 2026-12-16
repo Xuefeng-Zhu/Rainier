@@ -464,3 +464,92 @@ body { background: linear-gradient(var(--surface), #11142a); }
     backdrop-filter: none;
   }
 }
+
+.monid-trace {
+  border-inline-start: 2px solid var(--palette-detail);
+}
+.monid-trace-heading,
+.monid-step-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.monid-trace-heading { justify-content: space-between; }
+.monid-total,
+.monid-price,
+.monid-latency {
+  color: var(--muted);
+  font-size: .73rem;
+  font-variant-numeric: tabular-nums;
+}
+.monid-price {
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+.monid-steps {
+  list-style: none;
+  padding-inline-start: 0;
+  margin-block-end: 0;
+}
+.monid-steps > li {
+  position: relative;
+  margin-inline-start: 5px;
+  border-inline-start: 1px solid var(--rule);
+  padding: 4px 0 12px 14px;
+  overflow-wrap: anywhere;
+  font-size: .82rem;
+}
+.monid-steps > li:last-child { padding-block-end: 4px; }
+.monid-steps > li::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 9px;
+  inset-inline-start: -4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--palette-detail);
+}
+.monid-steps p {
+  color: var(--muted);
+  margin: 4px 0 0;
+}
+.monid-steps .monid-result {
+  color: var(--ink);
+  padding: 4px 7px;
+  background: var(--palette-highlight);
+  border-radius: 5px;
+}
+.monid-candidates {
+  display: grid;
+  gap: 3px;
+  list-style: none;
+  padding: 0;
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: .76rem;
+}
+.monid-candidates li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.monid-candidates [data-chosen] { color: var(--palette-detail); }
+.monid-attribution {
+  display: inline-block;
+  margin-inline-start: .45em;
+  color: var(--palette-detail);
+  font-size: .72rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .generated-pane:not([hidden]) .monid-steps > li {
+    animation: monid-step-in .32s var(--ease-out) calc(50ms * min(var(--monid-step), 5)) backwards;
+  }
+}
+@keyframes monid-step-in {
+  from { opacity: 0; background-color: var(--palette-highlight); }
+}

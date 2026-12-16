@@ -79,6 +79,7 @@ class DeepDiveRequest(BaseModel):
 
 class BriefUIRequest(BaseModel):
     brief: Brief
+    monid_trace: list[dict] = Field(default_factory=list, max_length=12)
     trip: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] = ""
     action: FollowUp | None = None
 
@@ -182,7 +183,9 @@ def layout_response(events: AsyncIterator[str]) -> StreamingResponse:
 
 @app.post("/api/brief-ui", dependencies=[Depends(rate_limit)])
 async def brief_ui(request: BriefUIRequest) -> StreamingResponse:
-    return layout_response(stream_brief_ui(request.brief, brief_ui_key(), request.trip, request.action))
+    return layout_response(stream_brief_ui(
+        request.brief, brief_ui_key(), request.trip, request.action, has_monid=bool(request.monid_trace),
+    ))
 
 
 @app.post("/api/brief-ui/patch", dependencies=[Depends(rate_limit)])

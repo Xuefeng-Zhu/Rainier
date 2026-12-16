@@ -127,6 +127,17 @@ function sourceLink(url, label) {
   return link;
 }
 
+function monidProvider(sources, url) {
+  const href = safeUrl(url);
+  return href && sources.find((source) => source.monid_provider &&
+    source.urls.some((candidate) => safeUrl(candidate) === href))?.monid_provider;
+}
+
+function attributedSource(link, provider) {
+  if (provider) link.append(element("span", "monid-attribution", "via Monid · " + provider));
+  return link;
+}
+
 function rateLimitMessage(response) {
   const seconds = Number(response.headers.get("Retry-After"));
   if (!Number.isFinite(seconds) || seconds <= 0) return "Wait a moment, then try again.";
@@ -158,7 +169,7 @@ function resetGenerativeView() {
 
 function checkedCitations(result) {
   const urls = [
-    ...result.sources.map(({ url }) => url).filter(Boolean),
+    ...result.sources.flatMap(({ url, urls }) => urls ?? [url]).filter(Boolean),
     ...result.brief.disruptions.map(({ source_url }) => source_url),
     ...(result.brief.weather ?? []).map(({ source_url }) => source_url),
     ...(result.brief.hazards ?? []).map(({ source_url }) => source_url),
@@ -364,6 +375,7 @@ function renderUpdates(brief, sources, entries) {
     const source = element("p");
     const mode = item.mode[0].toUpperCase() + item.mode.slice(1);
     const citation = sourceLink(item.source_url, sourceNames.get(item.source_id) || "Source");
+    attributedSource(citation, monidProvider(sources, item.source_url));
     citation.classList.add("source-badge");
     source.append(mode + " · ", citation);
     if (item.severity) source.append(` · ${item.severity === "info" ? "Informational" : item.severity + " impact"}`);
@@ -437,7 +449,7 @@ function renderSources(sources, changed) {
   $("source-list").replaceChildren(...sources.map((source) => {
     const row = element("li");
     const label = source.url ? sourceLink(source.url, source.name) : element("span", "", source.name);
-    row.append(label, element("span", source.ok ? "badge tone-ok" : "badge tone-cancel",
+    row.append(attributedSource(label, source.monid_provider), element("span", source.ok ? "badge tone-ok" : "badge tone-cancel",
       source.ok ? "Available" : "Unavailable"));
     if (changed.includes(source.id)) row.append(element("span", "badge tone-warn", "Updated"));
     const returned = signals.sources.get(source.id);
@@ -600,7 +612,7 @@ $("deep-dive-button").addEventListener("click", async () => {
   }
 });
 
-function renderPlanB(plan) {
+function renderPlanB(plan, sources) {
   $("plan-b").hidden = !plan;
   $("plan-b-details").open = false;
   if (!plan) return;
@@ -615,7 +627,7 @@ function renderPlanB(plan) {
   $("plan-b-sources").replaceChildren(...urls.map((url, index) => {
     const item = element("li");
     const host = new URL(url).hostname.replace(/^www\./, "");
-    item.append(sourceLink(url, `Source ${index + 1} · ${host}`));
+    item.append(attributedSource(sourceLink(url, `Source ${index + 1} · ${host}`), monidProvider(sources, url)));
     return item;
   }));
 }
@@ -675,7 +687,8 @@ function showDeparture(offset, live = false) {
     ...brief, status: scenario.status, weather: scenario.weather, hazards: scenario.hazards, events: scenario.events,
     departure_is_night: scenario.departureIsNight,
   };
-  renderConditions($("weather-layer"), selectedBrief, sourceLink);
+  renderConditions($("weather-layer"), selectedBrief, (url, label) =>
+    attributedSource(sourceLink(url, label), monidProvider(latestResult.sources, url)));
   showTripWeather(selectedBrief);
   const active = new Set(scenario.entries.map(({ item }) => disruptionKey(item)));
   const entries = offset ? checkedEntries.map(({ item, tag }) => ({
@@ -714,12 +727,13 @@ function renderBrief(result, trip, previousOffset) {
   $("result-demo").hidden = !demoMode && !result.demo_sample;
   const sourceCount = result.sources.length;
   const sourceLabel = sourceCount === 1 ? "source" : "sources";
-  const checkLabel = demoMode || result.demo_sample ? "Simulated check" : "Claude + Tavily";
+  const checkLabel = demoMode || result.demo_sample ? "Simulated check"
+    : result.monid_trace?.some(({ status }) => status !== "simulated") ? "Claude + Tavily + Monid" : "Claude + Tavily";
   sourceCheckLink.textContent = `${checkLabel} · ${sourceCount} ${sourceLabel} checked · ${time}`;
   $("checked-date").textContent = date || "";
   $("checked-time").textContent = time;
   $("checked-at").hidden = false;
-  renderPlanB(brief.plan_b);
+  renderPlanB(brief.plan_b, result.sources);
   renderTrace(result);
   const monitorChip = $("monitor");
   const changed = result.monitor?.changed_count ?? 0;
