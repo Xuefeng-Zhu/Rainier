@@ -300,6 +300,9 @@ MONID_SYSTEM = """
 - Use Monid when Tavily's coverage lacks route-relevant live traffic or road incidents,
   event or venue data, maps and places, reviews, or transit data. For Seattle venue
   schedules and local transit news, search for events and news endpoints first.
+- When the trip ends at or passes a venue, or the user names an evening or weekend time,
+  cross-check the venue schedule with one Monid events endpoint (for example SerpApi
+  /google/events) before submit_brief, in addition to the schedule searches.
 - Call monid_discover, then monid_inspect on a candidate, explaining the choice. Check its
   pricing and input schema before monid_run. Run only when the data could affect the brief.
   For per-result or per-unit pricing set a supported input limit and expected_items.
